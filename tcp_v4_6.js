@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         S.R.C - Script Riutilizzo Container
 // @namespace    http://tampermonkey.net/
-// @version      3.5
+// @version      3.4
 // @description  S.R.C - Script Riutilizzo Container per C.r.t. | (c) 2026 Vittorio Zingoni - All rights reserved
 // @match        *://*/*
 // @grant        none
@@ -103,7 +103,7 @@ const CARRIERS = {
     'ONE':      text => /ONE|ocean network/i.test(text),
     'CMA':      text => /CMA/i.test(text),
     'Maersk':   text => /maersk/i.test(text),
-    'OOCL':     text => /OOCL|orient.?overseas/i.test(text),
+    'OOCL':     text => /OOCL/i.test(text),
     'ZIM':      text => /\bZIM\b/i.test(text),
     'Yang Ming': text => /yang.?ming/i.test(text),
     'Evergreen': text => /evergreen/i.test(text),
@@ -516,7 +516,7 @@ function addCompagnieButtons() {
     var btnHapag  = creaBtn('btn-hapag',         '🚢 Hapag',  function() { selezionaCarrier('Hapag Lloyd'); });
     var btnONE    = creaBtn('btn-one',           '🚢 One',    function() { selezionaCarrier('Ocean Network'); });
     var btnCMA    = creaBtn('btn-cma',           '🚢 CMA',    function() { selezionaCarrier('CMA-CGM'); });
-    var btnOOCL   = creaBtn('btn-oocl',          '🚢 OOCL',   function() { selezionaCarrier('ORIENT OVERSEAS'); });
+    var btnOOCL   = creaBtn('btn-oocl',          '🚢 OOCL',   function() { selezionaCarrier('OOCL LOGISTICS LINE LTD'); });
     var btnZIM    = creaBtn('btn-zim',           '🚢 Zim',    function() { selezionaCarrier('ZIM INTEGRATED SHIPPING SERVICE LTD'); });
     var btnYMing  = creaBtn('btn-yming',         '🚢 Y.Ming', function() { selezionaCarrier('Yang Ming Marine Transport Corporation'); });
     var btnMaersk = creaBtn('btn-maersk',        '🚢 Maersk', function() { selezionaCarrier('MAERSK A/S'); });
@@ -963,7 +963,7 @@ function buildSidePanel() {
         btn('CMA',   '#1a65b8', function(){ selezionaCarrier('CMA-CGM'); })
     ));
     body.appendChild(row2(
-        btn('OOCL',  '#1a65b8', function(){ selezionaCarrier('ORIENT OVERSEAS'); }),
+        btn('OOCL',  '#1a65b8', function(){ selezionaCarrier('OOCL LOGISTICS LINE LTD'); }),
         btn('ZIM',   '#1a65b8', function(){ selezionaCarrier('ZIM INTEGRATED SHIPPING SERVICE LTD'); })
     ));
     body.appendChild(row2(
@@ -1180,7 +1180,7 @@ function ncr(t) {
     if (/hapag/i.test(t)) return 'Hapag';
     if (/ONE|ocean network/i.test(t)) return 'ONE';
     if (/CMA/i.test(t)) return 'CMA';
-    if (/OOCL|orient.?overseas/i.test(t)) return 'OOCL';
+    if (/OOCL/i.test(t)) return 'OOCL';
     if (/\bZIM\b/i.test(t)) return 'ZIM';
     if (/yang.?ming/i.test(t)) return 'Yang Ming';
     if (/maersk/i.test(t)) return 'Maersk';
@@ -2517,9 +2517,11 @@ function openAddManual(){
     document.getElementById('add-branch').value='';
     var sc=document.getElementById('add-stops-container');
     if(sc){sc.innerHTML='';sc.appendChild(tcpMakeStopRow('add-stops-container'));}
+    var _tf=document.getElementById('tpl-filter');if(_tf)_tf.value='';
+    tcpTplRender();
     m.style.display='flex';
 }
-function saveAddManual(){
+function saveAddManual(keepOpen){
     const traffic=document.getElementById('add-traffic').value.trim();
     const carrier=document.getElementById('add-carrier').value.trim();
     const cont=document.getElementById('add-cont').value.trim();
@@ -2546,7 +2548,8 @@ function saveAddManual(){
         addedAt:now.toISOString(),manual:true
     });
     so(orders);
-    closeAddManual();
+    tcpTplRecord({traffic:traffic,carrier:normCarrier,cont:contUpper,port:port,address:address,branch:branch,date:delivDate});
+    if(!keepOpen)closeAddManual();
     // Ricostruisce solo il tbody senza rebuild completo
     const tbody=document.getElementById('tbody');
     if(tbody){
@@ -2602,8 +2605,201 @@ function saveAddManual(){
         setTimeout(()=>{newRow.style.outline='';},3000);
     }
     updCounter();
+    tcpTplRender();
+    if(keepOpen){
+        document.getElementById('add-delivery-time').value='';
+        document.getElementById('add-contNr').value='';
+        var _tm=document.getElementById('add-delivery-time');if(_tm)_tm.focus();
+        tcpToast('✓ Viaggio aggiunto — inserisci orario e Nr. container del prossimo');
+    }
 }
 function closeAddManual(){document.getElementById('add-modal').style.display='none';}
+// ── VIAGGI RAPIDI: storico viaggi manuali (condiviso col collega via Gist) ──
+// NB: codice dentro il template di buildHTML -> niente backtick, niente backslash, niente dollaro-graffa.
+var TPL_KEY='tcp_manual_templates';
+var TPL_MAX=50;
+function tcpTplDay(d){d=d||new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function tcpTplUid(){
+    var u=localStorage.getItem('tcp_tpl_uid');
+    if(!u){u='u'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);localStorage.setItem('tcp_tpl_uid',u);}
+    return u;
+}
+function tcpTplLoad(){
+    var s=null;try{s=JSON.parse(localStorage.getItem(TPL_KEY)||'null');}catch(e){}
+    if(!s||typeof s!=='object')s={};
+    if(!Array.isArray(s.items))s.items=[];
+    if(!s.del||typeof s.del!=='object')s.del={};
+    return s;
+}
+function tcpTplTot(t){var n=0;Object.keys(t.n||{}).forEach(function(u){n+=t.n[u]||0;});return n;}
+function tcpTplCmp(a,b){
+    var d=tcpTplTot(b)-tcpTplTot(a);if(d)return d;
+    var la=a.last||'',lb=b.last||'';return la<lb?1:(la>lb?-1:0);
+}
+function tcpTplSave(s){
+    var lim30=Date.now()-30*24*60*60*1000;
+    Object.keys(s.del).forEach(function(k){if(new Date(s.del[k]).getTime()<lim30)delete s.del[k];});
+    s.items.sort(tcpTplCmp);
+    if(s.items.length>TPL_MAX){
+        // Tiene sempre quelli usati negli ultimi 7 giorni, taglia i meno usati tra gli altri
+        var lim7=new Date(Date.now()-7*24*60*60*1000).toISOString();
+        for(var i=s.items.length-1;i>=0&&s.items.length>TPL_MAX;i--){
+            if((s.items[i].last||'')<lim7)s.items.splice(i,1);
+        }
+    }
+    localStorage.setItem(TPL_KEY,JSON.stringify(s));
+}
+function tcpTplKey(t){
+    return [t.traffic,t.carrier,t.cont,t.port,t.address,t.branch].map(function(x){
+        return String(x||'').toLowerCase().replace(/ +/g,' ').trim();
+    }).join('|');
+}
+function tcpTplRecord(o){
+    var s=tcpTplLoad();var k=tcpTplKey(o);var u=tcpTplUid();
+    var t=s.items.find(function(x){return x.k===k;});
+    if(!t){t={k:k,traffic:o.traffic,carrier:o.carrier,cont:o.cont,port:o.port,address:o.address,branch:o.branch,n:{}};s.items.push(t);}
+    t.n[u]=(t.n[u]||0)+1;
+    t.last=new Date().toISOString();
+    t.lastDate=o.date||'';
+    delete s.del[k];
+    tcpTplSave(s);
+    localStorage.setItem('tcp_tpl_lastdate',JSON.stringify({day:tcpTplDay(),date:o.date||''}));
+}
+function tcpTplMerge(inc){
+    if(!inc||typeof inc!=='object')return;
+    var s=tcpTplLoad();
+    var idel=inc.del||{};
+    Object.keys(idel).forEach(function(k){if(!s.del[k]||idel[k]>s.del[k])s.del[k]=idel[k];});
+    (inc.items||[]).forEach(function(it){
+        if(!it||!it.k)return;
+        var t=s.items.find(function(x){return x.k===it.k;});
+        if(!t){
+            t={k:it.k,traffic:it.traffic,carrier:it.carrier,cont:it.cont,port:it.port,address:it.address,branch:it.branch,n:{},last:it.last||'',lastDate:it.lastDate||''};
+            s.items.push(t);
+        }
+        // Contatori per postazione: si prende il massimo, cosi i sync ripetuti non raddoppiano
+        Object.keys(it.n||{}).forEach(function(u){if((it.n[u]||0)>(t.n[u]||0))t.n[u]=it.n[u];});
+        if((it.last||'')>(t.last||'')){t.last=it.last;t.lastDate=it.lastDate||'';}
+    });
+    // Rimozioni: vince la rimozione se piu recente dell'ultimo utilizzo
+    s.items=s.items.filter(function(t){var d=s.del[t.k];return !d||(t.last||'')>d;});
+    tcpTplSave(s);
+}
+function tcpTplDelete(k){
+    if(!confirm('Rimuovere questo viaggio dai viaggi rapidi? Dopo la sincronizzazione sparisce anche al collega.'))return;
+    var s=tcpTplLoad();
+    s.items=s.items.filter(function(x){return x.k!==k;});
+    s.del[k]=new Date().toISOString();
+    tcpTplSave(s);
+    tcpTplRender();
+}
+function tcpTplLoc(addr){
+    var p=String(addr||'').split(' + ')[0];
+    var i=p.indexOf('(');if(i>0)p=p.substring(0,i);
+    return p.replace(/[0-9]/g,'').trim().toUpperCase()||'?';
+}
+function tcpTplApply(k,fromToday){
+    var s=tcpTplLoad();var t=s.items.find(function(x){return x.k===k;});if(!t)return;
+    function setv(id,v){var el=document.getElementById(id);if(el)el.value=v||'';}
+    setv('add-traffic',t.traffic);
+    setv('add-carrier',t.carrier);
+    setv('add-cont',t.cont);
+    setv('add-port',t.port);
+    setv('add-branch',t.branch);
+    tcpParseAddress(t.address||'','add-stops-container');
+    var dEl=document.getElementById('add-delivery-date');
+    if(dEl){
+        var date='';
+        if(fromToday){date=t.lastDate||'';}
+        else if(dEl.value.trim()){date=dEl.value.trim();}
+        else{
+            var ld=null;try{ld=JSON.parse(localStorage.getItem('tcp_tpl_lastdate')||'null');}catch(e){}
+            if(ld&&ld.day===tcpTplDay())date=ld.date||'';
+        }
+        dEl.value=date;
+    }
+    setv('add-delivery-time','');
+    setv('add-contNr','');
+    var f=document.getElementById(dEl&&dEl.value?'add-delivery-time':'add-delivery-date');
+    if(f)f.focus();
+}
+function tcpTplRender(){
+    var box=document.getElementById('tpl-list');if(!box)return;
+    var fEl=document.getElementById('tpl-filter');
+    var q=((fEl&&fEl.value)||'').toLowerCase().trim();
+    var s=tcpTplLoad();var today=tcpTplDay();
+    var items=s.items.filter(function(t){
+        if(!q)return true;
+        return [t.traffic,t.carrier,t.cont,t.port,t.address,t.branch].join(' ').toLowerCase().indexOf(q)>=0;
+    });
+    box.innerHTML='';
+    function sec(txt){
+        var d=document.createElement('div');
+        d.style.cssText='font-size:10px;font-weight:bold;color:#888;letter-spacing:.5px;margin:10px 0 4px;border-bottom:1px solid #e0eaf8;padding-bottom:3px;';
+        d.textContent=txt;return d;
+    }
+    function row(t,fromToday){
+        var r=document.createElement('div');
+        r.style.cssText='display:flex;align-items:flex-start;gap:6px;padding:5px 6px;border:1px solid #d0dff0;border-radius:5px;margin-bottom:4px;cursor:pointer;background:#f8fbff;';
+        r.title='Clicca per compilare il form';
+        r.addEventListener('mouseenter',function(){r.style.background='#e3efff';});
+        r.addEventListener('mouseleave',function(){r.style.background='#f8fbff';});
+        var isImp=String(t.traffic||'').toLowerCase()==='import';
+        var main=document.createElement('div');main.style.cssText='flex:1;min-width:0;';
+        var l1=document.createElement('div');l1.style.cssText='font-size:11px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;';
+        var tag=document.createElement('span');
+        tag.textContent=isImp?'IMP':'EXP';
+        tag.style.cssText='border-radius:3px;padding:1px 5px;font-weight:bold;font-size:10px;'+(isImp?'background:#d0f0ff;color:#005580;':'background:#d4f5d4;color:#1a5c1a;');
+        var info=document.createElement('b');
+        info.textContent=(t.carrier||'')+' · '+(t.cont||'')+' · '+portA(t.port);
+        l1.appendChild(tag);l1.appendChild(info);
+        if(fromToday&&t.lastDate){
+            var dt=document.createElement('span');dt.style.cssText='color:#c47a00;font-size:10px;font-weight:bold;';
+            dt.textContent=t.lastDate;l1.appendChild(dt);
+        }
+        var l2=document.createElement('div');l2.style.cssText='font-size:10px;color:#333;margin-top:2px;';
+        l2.textContent=t.address||'';
+        main.appendChild(l1);main.appendChild(l2);
+        if(t.branch){
+            var l3=document.createElement('div');
+            l3.style.cssText='font-size:9px;color:#888;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+            l3.textContent=t.branch;l3.title=t.branch;main.appendChild(l3);
+        }
+        var cnt=document.createElement('span');
+        cnt.style.cssText='font-size:10px;color:#1a65b8;font-weight:bold;white-space:nowrap;padding-top:2px;';
+        cnt.textContent='×'+tcpTplTot(t);cnt.title='Volte inserito';
+        var del=document.createElement('button');
+        del.type='button';del.textContent='✕';del.title='Rimuovi dai viaggi rapidi';
+        del.style.cssText='background:#a93226;color:white;border:none;border-radius:3px;padding:1px 6px;cursor:pointer;font-size:10px;';
+        del.addEventListener('click',function(e){e.stopPropagation();tcpTplDelete(t.k);});
+        r.addEventListener('click',function(){tcpTplApply(t.k,fromToday);});
+        r.appendChild(main);r.appendChild(cnt);r.appendChild(del);
+        return r;
+    }
+    if(!items.length){
+        var em=document.createElement('p');
+        em.style.cssText='color:#aaa;font-size:11px;text-align:center;padding:20px 6px;';
+        em.textContent=q?'Nessun risultato.':'Nessun viaggio salvato: gli inserimenti manuali compariranno qui.';
+        box.appendChild(em);return;
+    }
+    var oggi=items.filter(function(t){return t.last&&tcpTplDay(new Date(t.last))===today;})
+        .sort(function(a,b){return a.last<b.last?1:-1;});
+    if(oggi.length){
+        box.appendChild(sec('🕘 INSERITI OGGI'));
+        oggi.slice(0,10).forEach(function(t){box.appendChild(row(t,true));});
+    }
+    var groups={};
+    items.forEach(function(t){var g=tcpTplLoc(t.address);(groups[g]=groups[g]||[]).push(t);});
+    function gTot(g){var n=0;groups[g].forEach(function(t){n+=tcpTplTot(t);});return n;}
+    var gk=Object.keys(groups).sort(function(a,b){return (gTot(b)-gTot(a))||a.localeCompare(b);});
+    box.appendChild(sec('⭐ FREQUENTI PER LOCALITÀ'));
+    gk.forEach(function(g){
+        var h=document.createElement('div');
+        h.style.cssText='font-size:11px;font-weight:bold;color:#002856;margin:8px 0 3px;';
+        h.textContent='📍 '+g;box.appendChild(h);
+        groups[g].sort(tcpTplCmp).forEach(function(t){box.appendChild(row(t,false));});
+    });
+}
 
 // ── HIGHLIGHT / DELETE ordine ──
 function doHL(id,traffic){
@@ -3182,7 +3378,8 @@ function tcpPublishGist(){
         'tcp_alias.json':{content:JSON.stringify({version:1,exported:ts,alias:alias},null,2)},
         'tcp_tappe.json':{content:JSON.stringify({version:1,exported:ts,tappe:tappe},null,2)},
         'tcp_removals.json':{content:JSON.stringify({version:1,exported:ts,removals:myRemovals},null,2)},
-        'tcp_bacheca.json':{content:JSON.stringify({version:1,exported:ts,bacheca:bacheca},null,2)}
+        'tcp_bacheca.json':{content:JSON.stringify({version:1,exported:ts,bacheca:bacheca},null,2)},
+        'tcp_manual_templates.json':{content:JSON.stringify({version:1,exported:ts,templates:tcpTplLoad()})}
     };
     var body=JSON.stringify({description:'S.R.C sync',public:false,files:files});
     var url=gid?'https://api.github.com/gists/'+gid:'https://api.github.com/gists';
@@ -3311,6 +3508,9 @@ function tcpFetchCollegaGist(tok,gidc,autoPublish,btnId){
                 var bc=JSON.parse(data.files['tcp_bacheca.json'].content);
                 if(bc.bacheca){tcpDoMergeBacheca(bc.bacheca);tcpRefreshAllBachecaBadges();}
             }
+            if(data.files['tcp_manual_templates.json']){
+                try{var mt=JSON.parse(data.files['tcp_manual_templates.json'].content);if(mt.templates){tcpTplMerge(mt.templates);tcpTplRender();}}catch(e){}
+            }
             _mergePayload={pairs:pairsResult,tratte:tratteResult,tariffario:{toAdd:[],conflicts:[],ignored:0},source:'gist',autoPublish:autoPublish};
             tcpSetPairsBadge(0);
             if(_remResult.removed>0){
@@ -3356,6 +3556,9 @@ function tcpRipristinaGist(){
             if(data.files['tcp_bacheca.json']){
                 var bc=JSON.parse(data.files['tcp_bacheca.json'].content);
                 if(bc.bacheca){tcpDoMergeBacheca(bc.bacheca);tcpRefreshAllBachecaBadges();}
+            }
+            if(data.files['tcp_manual_templates.json']){
+                try{var mt=JSON.parse(data.files['tcp_manual_templates.json'].content);if(mt.templates){tcpTplMerge(mt.templates);tcpTplRender();}}catch(e){}
             }
             _mergePayload={pairs:pairsResult,tratte:tratteResult,tariffario:{toAdd:[],conflicts:[],ignored:0},source:'ripristino',autoPublish:false};
             tcpShowSyncModal(_mergePayload);
@@ -5008,7 +5211,8 @@ window.tcpApplicaMerge=function(){
 
 <!-- MODAL AGGIUNGI MANUALE -->
 <div id="add-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10000;align-items:center;justify-content:center;">
-  <div style="background:white;border-radius:10px;padding:24px;min-width:360px;box-shadow:0 8px 32px rgba(0,0,0,.3);">
+  <div style="background:white;border-radius:10px;padding:24px;box-shadow:0 8px 32px rgba(0,0,0,.3);display:flex;gap:18px;max-height:92vh;max-width:96vw;">
+  <div style="min-width:360px;overflow-y:auto;">
     <h3 style="margin:0 0 16px;color:#002856;font-size:14px;">➕ Aggiungi Viaggio Manuale</h3>
     <div style="display:grid;gap:8px;">
       <label style="font-size:11px;color:#555;">Traffico<br>
@@ -5046,8 +5250,15 @@ window.tcpApplicaMerge=function(){
     </div>
     <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end;">
       <button onclick="closeAddManual()" style="background:#aaa;color:white;border:none;border-radius:5px;padding:7px 16px;cursor:pointer;font-size:12px;">Annulla</button>
+      <button onclick="saveAddManual(true)" title="Salva e lascia il form compilato per il prossimo viaggio (svuota orario e Nr. container)" style="background:#27ae60;color:white;border:none;border-radius:5px;padding:7px 16px;cursor:pointer;font-size:12px;font-weight:bold;">➕ Aggiungi e duplica</button>
       <button onclick="saveAddManual()" style="background:#1a65b8;color:white;border:none;border-radius:5px;padding:7px 16px;cursor:pointer;font-size:12px;font-weight:bold;">➕ Aggiungi</button>
     </div>
+  </div>
+  <div id="tpl-panel" style="width:300px;border-left:1px solid #e0eaf8;padding-left:16px;display:flex;flex-direction:column;min-height:0;">
+    <h3 style="margin:0 0 8px;color:#002856;font-size:14px;">⚡ Viaggi rapidi</h3>
+    <input id="tpl-filter" placeholder="filtra città, carrier, porto..." oninput="tcpTplRender()" style="width:100%;padding:5px 8px;border:1px solid #aac4e0;border-radius:4px;font-size:11px;box-sizing:border-box;margin-bottom:2px;">
+    <div id="tpl-list" style="flex:1;overflow-y:auto;min-height:0;max-height:72vh;padding-right:4px;"></div>
+  </div>
   </div>
 </div>
 
