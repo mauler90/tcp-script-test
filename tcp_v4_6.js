@@ -1814,7 +1814,7 @@ function buildHTML(orders, settings, lastUpdate, newCount, newIds, modIds) {
                         style="cursor:pointer;width:14px;height:14px;"
                         >
                 </td>
-                <td>${o.traffic}${newBadge}${modBadge}${missingBadge}${bachecaBadge}</td>
+                <td>${o.traffic}${newBadge}${modBadge}${missingBadge}${bachecaBadge}${o.manual?'<span style="background:#1a65b8;color:white;border-radius:3px;padding:1px 5px;font-size:9px;margin-left:4px;vertical-align:middle;">manuale</span>':''}</td>
                 <td style="text-align:center;padding:2px 4px;">${pallino}</td>
                 <td><b>${o.carrier}</b></td>
                 <td>${o.cont}</td>
@@ -1840,7 +1840,7 @@ function buildHTML(orders, settings, lastUpdate, newCount, newIds, modIds) {
                     <button onclick="doDel('${o.id}','${o.traffic}')"
                         style="background:#c0392b;color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;">✕</button>
                 </td>
-                <td style="white-space:nowrap;color:#888;font-size:10px;">${o.created}</td>
+                <td style="white-space:nowrap;color:#888;font-size:10px;">${o.created}${o.manual?'<br><span style="color:#1a65b8;font-size:9px;">manuale</span>':''}</td>
             </tr>`;
         }).join('');
 
@@ -2478,6 +2478,7 @@ function saveEdit(){
     o.branch=document.getElementById('edit-branch').value.trim();
     const newContNr=document.getElementById('edit-contNr').value.trim();
     if(newContNr)o.contNr=newContNr.toUpperCase();
+    if(o.manual)o.updatedAt=new Date().toISOString();
     so(orders);
     // Aggiorna anche la coppia abbinata se esiste (solo il lato corrispondente: evita di sovrascrivere sia IMP che EXP quando condividono lo stesso Nr. Container)
     const pairs=lp();let pairsChanged=false;
@@ -2545,7 +2546,7 @@ function saveAddManual(keepOpen){
         id,traffic,carrier:normCarrier,cont:contUpper,contNr,address,delivery,port,
         reqBranch:fakeLef,branch:branch,reqTruck:'',ldv:'',adr:'',place:'',
         highlighted:false,missing:false,created:createdStr,
-        addedAt:now.toISOString(),manual:true
+        addedAt:now.toISOString(),updatedAt:now.toISOString(),manual:true
     });
     so(orders);
     tcpTplRecord({traffic:traffic,carrier:normCarrier,cont:contUpper,port:port,address:address,branch:branch,date:delivDate});
@@ -2553,52 +2554,8 @@ function saveAddManual(keepOpen){
     // Ricostruisce solo il tbody senza rebuild completo
     const tbody=document.getElementById('tbody');
     if(tbody){
-        const pid=pids();
-        const nset=new Set();
         const o=orders[0];
-        const sid=sidOf(o.id,o.traffic);
-        const isPaired=pid.has(sid);
-        const manualBadge='<span style="background:#1a65b8;color:white;border-radius:3px;padding:1px 5px;font-size:9px;margin-left:4px;vertical-align:middle;">manuale</span>';
-        const hlBg='#002856';
-        const newRow=document.createElement('tr');
-        newRow.id='row-'+sid;
-        newRow.dataset.id=o.id;newRow.dataset.traffic=o.traffic;newRow.dataset.carrier=o.carrier;
-        newRow.dataset.cont=o.cont;newRow.dataset.delivery=o.delivery;newRow.dataset.paired='false';
-        newRow.dataset.rt='0';newRow.dataset.port=(o.port||'').toLowerCase();
-        // Costruisci la riga senza inline handlers per evitare problemi di escaping
-        const tds = [
-            '<td style="text-align:center;padding:4px;"><input type="checkbox" id="chk-'+sid+'" style="cursor:pointer;width:14px;height:14px;"></td>',
-            '<td>'+o.traffic+manualBadge+'</td>',
-            '<td style="text-align:center;padding:2px 4px;"></td>',
-            '<td><b>'+o.carrier+'</b></td>',
-            '<td>'+o.cont+'</td>',
-            '<td style="text-align:center;"></td>',
-            '<td>'+o.delivery+'</td>',
-            '<td>'+o.address+'</td>',
-            '<td>'+o.port+'</td>',
-            '<td style="font-size:10px;color:#555;">'+(o.contNr||'')+'</td>',
-            '<td style="text-align:center;"></td>',
-            '<td style="font-size:10px;">'+(o.branch||'')+'</td>',
-            '<td style="font-size:10px;"></td>',
-            '<td style="text-align:center;"></td>',
-            '<td style="white-space:nowrap;">'+
-              '<button style="background:#1a65b8;color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;margin-right:2px;" data-act="goto">→</button>'+
-              '<button style="background:#5a9ce0;color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;margin-right:2px;" data-act="sel">✓</button>'+
-              '<button style="background:#8e44ad;color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;margin-right:2px;" data-act="pdf">📄</button>'+
-              '<button class="hl-btn" style="background:'+hlBg+';color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;margin-right:3px;" data-act="hl">☆</button>'+
-              '<button style="background:#c0392b;color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;" data-act="del">✕</button>'+
-            '</td>',
-            '<td style="white-space:nowrap;color:#888;font-size:10px;">'+o.created+'<br><span style="color:#1a65b8;font-size:9px;">manuale</span></td>'
-        ];
-        newRow.innerHTML = tds.join('');
-        // Aggiungi handlers via JS (nessun problema di escaping)
-        newRow.querySelector('[data-act="goto"]').addEventListener('click',function(){if(window.opener)window.opener.tcpGoToRow(o.id);});
-        newRow.querySelector('[data-act="sel"]').addEventListener('click',function(){if(window.opener)window.opener.tcpSelectRow(o.id);});
-        newRow.querySelector('[data-act="pdf"]').addEventListener('click',function(){if(window.opener)window.opener.tcpOpenPdf(o.id);});
-        newRow.querySelector('[data-act="hl"]').addEventListener('click',function(){doHL(o.id,o.traffic);});
-        newRow.querySelector('[data-act="del"]').addEventListener('click',function(){doDel(o.id,o.traffic);});
-        newRow.querySelector('input[type="checkbox"]').addEventListener('change',function(){handleCheck(o.id,o.traffic);});
-
+        const newRow=tcpManualRow(o);
         tbody.insertBefore(newRow,tbody.firstChild);
         newRow.style.outline='2px solid #1a65b8';
         newRow.scrollIntoView({behavior:'smooth',block:'nearest'});
@@ -2801,6 +2758,127 @@ function tcpTplRender(){
     });
 }
 
+function tcpManualRow(o){
+    const pid=pids();
+    const sid=sidOf(o.id,o.traffic);
+    const isPaired=pid.has(sid);
+    const manualBadge='<span style="background:#1a65b8;color:white;border-radius:3px;padding:1px 5px;font-size:9px;margin-left:4px;vertical-align:middle;">manuale</span>';
+    const hlBg='#002856';
+    const newRow=document.createElement('tr');
+    newRow.id='row-'+sid;
+    newRow.dataset.id=o.id;newRow.dataset.traffic=o.traffic;newRow.dataset.carrier=o.carrier;
+    newRow.dataset.cont=o.cont;newRow.dataset.delivery=o.delivery;newRow.dataset.paired='false';
+    newRow.dataset.rt='0';newRow.dataset.port=(o.port||'').toLowerCase();
+    // Costruisci la riga senza inline handlers per evitare problemi di escaping
+    const tds = [
+        '<td style="text-align:center;padding:4px;"><input type="checkbox" id="chk-'+sid+'" style="cursor:pointer;width:14px;height:14px;"></td>',
+        '<td>'+o.traffic+manualBadge+'</td>',
+        '<td style="text-align:center;padding:2px 4px;"></td>',
+        '<td><b>'+o.carrier+'</b></td>',
+        '<td>'+o.cont+'</td>',
+        '<td style="text-align:center;"></td>',
+        '<td>'+o.delivery+'</td>',
+        '<td>'+o.address+'</td>',
+        '<td>'+o.port+'</td>',
+        '<td style="font-size:10px;color:#555;">'+(o.contNr||'')+'</td>',
+        '<td style="text-align:center;"></td>',
+        '<td style="font-size:10px;">'+(o.branch||'')+'</td>',
+        '<td style="font-size:10px;"></td>',
+        '<td style="text-align:center;"></td>',
+        '<td style="white-space:nowrap;">'+
+          '<button style="background:#1a65b8;color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;margin-right:2px;" data-act="goto">→</button>'+
+          '<button style="background:#5a9ce0;color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;margin-right:2px;" data-act="sel">✓</button>'+
+          '<button style="background:#8e44ad;color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;margin-right:2px;" data-act="pdf">📄</button>'+
+          '<button class="hl-btn" style="background:'+hlBg+';color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;margin-right:3px;" data-act="hl">☆</button>'+
+          '<button style="background:#c0392b;color:white;border:none;border-radius:3px;padding:2px 7px;cursor:pointer;font-size:11px;" data-act="del">✕</button>'+
+        '</td>',
+        '<td style="white-space:nowrap;color:#888;font-size:10px;">'+o.created+'<br><span style="color:#1a65b8;font-size:9px;">manuale</span></td>'
+    ];
+    newRow.innerHTML = tds.join('');
+    // Aggiungi handlers via JS (nessun problema di escaping)
+    newRow.querySelector('[data-act="goto"]').addEventListener('click',function(){if(window.opener)window.opener.tcpGoToRow(o.id);});
+    newRow.querySelector('[data-act="sel"]').addEventListener('click',function(){if(window.opener)window.opener.tcpSelectRow(o.id);});
+    newRow.querySelector('[data-act="pdf"]').addEventListener('click',function(){if(window.opener)window.opener.tcpOpenPdf(o.id);});
+    newRow.querySelector('[data-act="hl"]').addEventListener('click',function(){doHL(o.id,o.traffic);});
+    newRow.querySelector('[data-act="del"]').addEventListener('click',function(){doDel(o.id,o.traffic);});
+    newRow.querySelector('input[type="checkbox"]').addEventListener('change',function(){handleCheck(o.id,o.traffic);});
+    newRow.dataset.address=o.address||'';
+    if(isPaired){newRow.style.background='#d4f5d4';newRow.dataset.paired='true';var _pc=newRow.querySelector('input[type="checkbox"]');if(_pc)_pc.disabled=true;}
+    else if(o.highlighted){newRow.style.background='#fff3cd';var _hb=newRow.querySelector('button.hl-btn');if(_hb){_hb.textContent='★';_hb.style.background='#f0a500';}}
+    return newRow;
+}
+// ── SYNC VIAGGI MANUALI col collega (lista Nuovi Viaggi) ──
+// Regole: vince la modifica piu recente (updatedAt); una cancellazione vale se piu recente dell'ultima modifica.
+// NB: codice dentro il template di buildHTML -> niente backtick, niente backslash, niente dollaro-graffa.
+function tcpManKey(o){return String(o.id||'')+'|'+String(o.traffic||'').toLowerCase();}
+function tcpManDelLoad(){
+    var d={};try{d=JSON.parse(localStorage.getItem('tcp_manual_del')||'{}')||{};}catch(e){}
+    var lim=Date.now()-14*24*60*60*1000;
+    Object.keys(d).forEach(function(k){if(new Date(d[k]).getTime()<lim)delete d[k];});
+    return d;
+}
+function tcpManDelSave(d){localStorage.setItem('tcp_manual_del',JSON.stringify(d));}
+function tcpManDelMark(o){var d=tcpManDelLoad();d[tcpManKey(o)]=new Date().toISOString();tcpManDelSave(d);}
+function tcpManExpired(o){
+    var d=pd(o.delivery||'');if(!d)return false;
+    var t=new Date();t.setHours(0,0,0,0);
+    return (t-d)>5*24*60*60*1000;
+}
+function tcpManPayload(){return {orders:lo().filter(function(o){return o.manual;}),del:tcpManDelLoad()};}
+function tcpManMerge(inc){
+    var res={added:[],updated:[],removed:[]};
+    if(!inc||typeof inc!=='object')return res;
+    var del=tcpManDelLoad();var idel=inc.del||{};
+    Object.keys(idel).forEach(function(k){if(!del[k]||idel[k]>del[k])del[k]=idel[k];});
+    var orders=lo();
+    orders=orders.filter(function(o){
+        if(!o.manual)return true;
+        var d=del[tcpManKey(o)];
+        if(d&&(o.updatedAt||'')<=d){res.removed.push(o);return false;}
+        return true;
+    });
+    (inc.orders||[]).forEach(function(io){
+        if(!io||!io.id||!io.manual)return;
+        var k=tcpManKey(io);
+        var d=del[k];if(d&&(io.updatedAt||'')<=d)return;
+        if(tcpManExpired(io))return;
+        var ex=orders.find(function(o){return tcpManKey(o)===k;});
+        if(!ex){
+            var n=Object.assign({},io,{highlighted:false,missing:false,manual:true});
+            orders.unshift(n);res.added.push(n);
+        }else if(ex.manual&&(io.updatedAt||'')>(ex.updatedAt||'')){
+            var hl=ex.highlighted; // l'evidenziazione resta personale
+            Object.keys(io).forEach(function(f){ex[f]=io[f];});
+            ex.highlighted=hl;ex.manual=true;ex.missing=false;
+            res.updated.push(ex);
+        }
+    });
+    tcpManDelSave(del);
+    if(res.added.length||res.updated.length||res.removed.length){so(orders);tcpManApplyUI(res);}
+    return res;
+}
+function tcpManApplyUI(res){
+    var tbody=document.getElementById('tbody');if(!tbody)return;
+    var changed=res.removed.concat(res.updated);
+    var touchesSel=changed.some(function(o){var k=tcpManKey(o);return (selI&&tcpManKey(selI)===k)||(selE&&tcpManKey(selE)===k);});
+    if(touchesSel)doDeselect();
+    res.removed.forEach(function(o){
+        var r=document.getElementById('row-'+sidOf(o.id,o.traffic));if(r)r.remove();
+    });
+    res.updated.concat(res.added).forEach(function(o){
+        var nr=tcpManualRow(o);
+        var old=document.getElementById(nr.id);
+        if(old)old.parentNode.replaceChild(nr,old);
+        else tbody.insertBefore(nr,tbody.firstChild);
+    });
+    if(!selI&&!selE)applyShowOnly();else updDim();
+    var parts=[];
+    if(res.added.length)parts.push('+'+res.added.length+' nuov'+(res.added.length===1?'o':'i'));
+    if(res.updated.length)parts.push(res.updated.length+' aggiornat'+(res.updated.length===1?'o':'i'));
+    if(res.removed.length)parts.push(res.removed.length+' rimoss'+(res.removed.length===1?'o':'i'));
+    setTimeout(function(){tcpToast('👥 Viaggi manuali dal collega: '+parts.join(', '),5000);},4300);
+}
+
 // ── HIGHLIGHT / DELETE ordine ──
 function doHL(id,traffic){
     const orders=lo();const o=orders.find(x=>x.id===id&&(!traffic||(x.traffic||'').toLowerCase()===traffic.toLowerCase()));if(!o)return;
@@ -2813,6 +2891,8 @@ function doHL(id,traffic){
     }
 }
 function doDel(id,traffic){
+    var _delO=lo().find(function(x){return x.id===id&&(!traffic||(x.traffic||'').toLowerCase()===traffic.toLowerCase());});
+    if(_delO&&_delO.manual)tcpManDelMark(_delO);
     so(lo().filter(x=>!(x.id===id&&(!traffic||(x.traffic||'').toLowerCase()===traffic.toLowerCase()))));
     const r=document.getElementById('row-'+sidOf(id,traffic));
     if(r)r.remove();
@@ -3379,7 +3459,8 @@ function tcpPublishGist(){
         'tcp_tappe.json':{content:JSON.stringify({version:1,exported:ts,tappe:tappe},null,2)},
         'tcp_removals.json':{content:JSON.stringify({version:1,exported:ts,removals:myRemovals},null,2)},
         'tcp_bacheca.json':{content:JSON.stringify({version:1,exported:ts,bacheca:bacheca},null,2)},
-        'tcp_manual_templates.json':{content:JSON.stringify({version:1,exported:ts,templates:tcpTplLoad()})}
+        'tcp_manual_templates.json':{content:JSON.stringify({version:1,exported:ts,templates:tcpTplLoad()})},
+        'tcp_manual_orders.json':{content:JSON.stringify({version:1,exported:ts,manual:tcpManPayload()})}
     };
     var body=JSON.stringify({description:'S.R.C sync',public:false,files:files});
     var url=gid?'https://api.github.com/gists/'+gid:'https://api.github.com/gists';
@@ -3511,6 +3592,9 @@ function tcpFetchCollegaGist(tok,gidc,autoPublish,btnId){
             if(data.files['tcp_manual_templates.json']){
                 try{var mt=JSON.parse(data.files['tcp_manual_templates.json'].content);if(mt.templates){tcpTplMerge(mt.templates);tcpTplRender();}}catch(e){}
             }
+            if(data.files['tcp_manual_orders.json']){
+                try{var mo=JSON.parse(data.files['tcp_manual_orders.json'].content);if(mo.manual)tcpManMerge(mo.manual);}catch(e){}
+            }
             _mergePayload={pairs:pairsResult,tratte:tratteResult,tariffario:{toAdd:[],conflicts:[],ignored:0},source:'gist',autoPublish:autoPublish};
             tcpSetPairsBadge(0);
             if(_remResult.removed>0){
@@ -3559,6 +3643,9 @@ function tcpRipristinaGist(){
             }
             if(data.files['tcp_manual_templates.json']){
                 try{var mt=JSON.parse(data.files['tcp_manual_templates.json'].content);if(mt.templates){tcpTplMerge(mt.templates);tcpTplRender();}}catch(e){}
+            }
+            if(data.files['tcp_manual_orders.json']){
+                try{var mo=JSON.parse(data.files['tcp_manual_orders.json'].content);if(mo.manual)tcpManMerge(mo.manual);}catch(e){}
             }
             _mergePayload={pairs:pairsResult,tratte:tratteResult,tariffario:{toAdd:[],conflicts:[],ignored:0},source:'ripristino',autoPublish:false};
             tcpShowSyncModal(_mergePayload);
