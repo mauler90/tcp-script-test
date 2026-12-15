@@ -2,7 +2,7 @@
 //  S.R.C - Scheda "Suggeriti" (VERSIONE DI PROVA)
 //  Caricato dalla finestra monitor. Legge viaggi, riutilizzi e tratte dal
 //  local storage e propone gli abbinamenti. Nel local storage scrive solo
-//  tcp_sug_regole (regole extra). I km del tariffario stanno in IndexedDB.
+//  tcp_sug_regole (regole extra). I km dai porti arrivano da tcp_km.js.
 // =============================================================================
 (function () {
 'use strict';
@@ -138,50 +138,27 @@ function tara() {
     return { n: v.length, trovato: f, fattore: fatt, usata: usa, errTipico: mediana(err), err90: err.length ? err[Math.floor(err.length * 0.9)] : 0 };
 }
 
-// \u2500\u2500 Km A/R del tariffario aziendale (caricato dall'utente, conservato in IndexedDB) \u2500\u2500
+// \u2500\u2500 Km A/R dai porti: file tcp_km.js, accanto a questo \u2500\u2500
 var KM = null, ABB = {};
 'DI DEL DELLA DELLO DEI DEGLI DELLE DELL DAL DALL DE'.split(' ').forEach(function (w) { ABB[w] = 'D'; });
 'SAN SANTO SANTA SANT SANTI SUL SULL SULLA SULLO SU'.split(' ').forEach(function (w) { ABB[w] = 'S'; });
 'NEL NELL NELLA NELLE'.split(' ').forEach(function (w) { ABB[w] = 'N'; });
 'AL ALL ALLA AI'.split(' ').forEach(function (w) { ABB[w] = 'A'; }); ABB.IN = 'I';
 function corto(x) { return norm(x).split(' ').map(function (w) { return ABB[w] || w; }).join(' '); }
-function db(modo, f) {
-    return new Promise(function (ok, no) {
-        var q = indexedDB.open('tcp_src', 1);
-        q.onupgradeneeded = function () { q.result.createObjectStore('kv'); };
-        q.onerror = function () { no(q.error); };
-        q.onsuccess = function () { var d = q.result, t = d.transaction('kv', modo), x = f(t.objectStore('kv')); t.oncomplete = function () { d.close(); ok(x && x.result); }; t.onerror = t.onabort = function () { d.close(); no(t.error); }; };
-    });
+function preparaKm(d) {
+    var p = {}; d.porti.forEach(function (c) { p[c] = { nm: {}, cap: {} }; });
+    function metti(dove, k, v) { v.forEach(function (x, i) { if (x) p[d.porti[i]][dove][k] = +x; }); }
+    d.nm.split('\n').forEach(function (b) { var i = b.indexOf(':'), pv = b.slice(0, i); b.slice(i + 1).split(';').forEach(function (x) { var v = x.split(','); metti('nm', pv + '|' + v[0], v.slice(1)); }); });
+    d.cap.split(';').forEach(function (x) { var v = x.split(','); metti('cap', v[0], v.slice(1)); });
+    return { porti: p, fonte: d.fonte };
 }
-function leggiFoglio(righe) {
-    var h = (righe[0] || []).map(norm), iL = h.indexOf('LOCALITA'), iP = h.indexOf('PROV'), iC = h.indexOf('CAP'), iK = -1;
-    h.forEach(function (x, i) { if (iK < 0 && /KM A R/.test(x)) iK = i; });
-    if (iL < 0 || iK < 0) return null;
-    var nm = {}, cap = {}, n = 0;
-    function metti(o, k, v) { (o[k] = o[k] || []).push(v); }
-    for (var i = 1; i < righe.length; i++) {
-        var r = righe[i] || [], km = r[iK]; if (!r[iL] || typeof km !== 'number' || !(km > 0)) continue;
-        n++; metti(nm, (iP >= 0 ? norm(r[iP]) : '') + '|' + corto(r[iL]), km);
-        if (iC >= 0 && r[iC]) metti(cap, ('00000' + String(r[iC]).trim()).slice(-5), km);
-    }
-    Object.keys(nm).forEach(function (k) { nm[k] = Math.round(mediana(nm[k])); });
-    Object.keys(cap).forEach(function (k) { var v = cap[k], m = mediana(v); if (Math.max.apply(null, v) - Math.min.apply(null, v) > 80) delete cap[k]; else cap[k] = Math.round(m); });
-    return n ? { nm: nm, cap: cap, n: n } : null;
-}
-function caricaTariffario(file) {
-    stato('Leggo il tariffario\u2026');
-    function leggiFile() {
-        file.arrayBuffer().then(function (b) {
-            var wb = window.XLSX.read(b, { type: 'array' }), porti = {}, nomi = [];
-            wb.SheetNames.forEach(function (s) { var f = leggiFoglio(window.XLSX.utils.sheet_to_json(wb.Sheets[s], { header: 1 })); if (f) { porti[porto(s)] = f; nomi.push(s); } });
-            if (!nomi.length) throw new Error('non trovo le colonne Localit\u00e0 e Dist KM A/R');
-            var nuovo = { porti: porti, nomi: nomi, il: new Date().toISOString() };
-            return db('readwrite', function (o) { o.put(nuovo, 'km_tariffario'); }).then(function () { KM = nuovo; aggiorna(); stato('Tariffario caricato: ' + nomi.length + ' porti'); });
-        }).catch(function (e) { stato('Tariffario non caricato: ' + e.message); });
-    }
-    if (window.XLSX) return leggiFile();
-    var sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
-    sc.onload = leggiFile; sc.onerror = function () { stato('Impossibile caricare il lettore Excel: controlla la connessione'); }; document.head.appendChild(sc);
+var BASE = ((document.currentScript && document.currentScript.src) || '').split('?')[0].replace(/[^\/]*$/, '');
+function caricaKm() {
+    var sc = document.createElement('script');
+    sc.src = BASE + 'tcp_km.js?v=' + new Date().toISOString().slice(0, 10);   // al massimo uno scaricamento al giorno
+    sc.onload = function () { try { KM = preparaKm(window.TCP_KM); window.TCP_KM = null; } catch (e) { console.error('[Suggeriti] km', e); } if (ultimo) { var sc0 = scelte; aggiorna(); scelte = sc0; disegna(); } };
+    sc.onerror = function () { stato('tcp_km.js non trovato: uso km stimati'); };
+    document.head.appendChild(sc);
 }
 // Km di andata e ritorno porto-localita': dal tariffario, altrimenti stimati
 function andataRitorno(p, l, fatt) {
@@ -194,16 +171,27 @@ function andataRitorno(p, l, fatt) {
     var q = posPorto(p); return q ? { km: 2 * linea(q, l) * fatt, vero: false } : null;
 }
 
-// \u2500\u2500 Regole extra \u2500\u2500
+// \u2500\u2500 Regole extra: ditta e localita' sono condizioni separate \u2500\u2500
 var AZIONI = { preferisci: 'Scarico lento: meglio il giorno dopo', solo: 'Ricarico solo il giorno dopo', ore: 'Ore di scarico', maiI: 'Non proporre mai questo scarico', maiE: 'Non proporre mai questo carico' };
-var bozza = { testo: '', azione: 'preferisci', ore: 4 }, regoleAperte = false;
-function regole() { return leggi('tcp_sug_regole').filter(function (x) { return x && x.testo && AZIONI[x.azione]; }); }
-function salvaRegole(l) { localStorage.setItem('tcp_sug_regole', JSON.stringify(l)); }
-function parti(t) { return String(t).split(',').map(norm).filter(Boolean); }
-function regolePer(o, l) {
-    var testo = ' ' + norm([o.place, o.address, o.branch].join(' ')) + ' ';
-    return l.filter(function (x) { var p = parti(x.testo); return p.length && p.every(function (w) { return testo.indexOf(w) >= 0; }); });
+var VUOTA = { ditta: '', loc: '', azione: 'preferisci', ore: 4 };
+var bozza = Object.assign({}, VUOTA), inModifica = null, regoleAperte = false;
+function parti(t) { return String(t || '').split(',').map(norm).filter(Boolean); }
+function regole() {
+    return leggi('tcp_sug_regole').filter(function (x) { return x && AZIONI[x.azione]; }).map(function (x) {
+        if (x.testo && !x.ditta && !x.loc) {   // formato della prima versione: un solo campo di testo
+            var p = x.testo.split(',').map(function (y) { return y.trim(); }).filter(Boolean), l = p.length > 1 && perNome[norm(p[p.length - 1])] ? p.pop() : '';
+            return { id: 'v' + norm(x.testo + x.azione).replace(/ /g, ''), ditta: p.join(', '), loc: l, azione: x.azione, ore: x.ore };
+        }
+        return x;
+    }).filter(function (x) { return x.ditta || x.loc; });
 }
+function salvaRegole(l) { localStorage.setItem('tcp_sug_regole', JSON.stringify(l)); }
+function vale(x, o) {
+    var t = String(o.traffic || '').toLowerCase(); if ((x.azione === 'maiE') !== (t === 'export')) return false;
+    var d = norm([o.place, o.address, o.branch].join(' ')), l = norm(o.address);
+    return parti(x.ditta).every(function (w) { return d.indexOf(w) >= 0; }) && parti(x.loc).every(function (w) { return l.indexOf(w) >= 0; });
+}
+function regolePer(o, l) { return l.filter(function (x) { return vale(x, o); }); }
 
 function tratti(p) { var s = 0; for (var i = 1; i < p.length; i++) s += linea(p[i - 1], p[i]); return s; }
 
@@ -326,7 +314,7 @@ var CSS = '#tcp-sug{font-size:12px;color:#002856}#tcp-sug .bar{display:flex;flex
 + '#tcp-sug button{background:#002856;color:white;border:none;border-radius:4px;padding:5px 12px;cursor:pointer;font-size:11px;font-weight:bold}#tcp-sug .g{display:flex;gap:10px;background:white;border:1px solid #c8d8f0;border-radius:6px;padding:8px 10px;margin-bottom:8px;align-items:stretch}'
 + '#tcp-sug .i{flex:0 0 250px;line-height:1.55}#tcp-sug .pp{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}#tcp-sug .p{border:1px solid #c8d8f0;border-radius:5px;padding:6px 9px;line-height:1.55;background:#fbfdff}#tcp-sug .p.st{border:2px solid #27ae60;background:#f3fcf5}'
 + '#tcp-sug .b{display:inline-block;border-radius:3px;padding:1px 6px;font-size:10px;font-weight:bold;margin:1px 4px 1px 0;white-space:nowrap}#tcp-sug .ok{background:#d4f5d4;color:#1a5c1a}#tcp-sug .wr{background:#ffe9b8;color:#6b4a00}#tcp-sug .al{background:#e4e9f2;color:#33475f}#tcp-sug .rd{background:#fbdcd8;color:#8b1a1a}'
-+ '#tcp-sug .po{display:inline-block;background:#002856;color:#bdf3fc;border-radius:3px;padding:0 6px;font-size:10px;font-weight:bold;white-space:nowrap}#tcp-sug button.ch{background:white;color:#002856;border:1px solid #aac4e0;padding:3px 10px}#tcp-sug button.ch[aria-pressed=true]{background:#002856;color:white;border-color:#002856}#tcp-sug .gr{display:inline-flex;align-items:center;gap:4px;font-size:11px}#tcp-sug .dt{font-size:14px;font-weight:bold}#tcp-sug .p{display:flex;flex-direction:column;align-items:flex-start}#tcp-sug .p>*{max-width:100%}#tcp-sug .p .vai{margin-top:auto;background:#27ae60}#tcp-sug .sc{display:flex;flex-direction:column;gap:2px;margin:4px 0;padding:4px 7px;background:#eef4fc;border-radius:4px;font-size:11px}#tcp-sug .lk{background:none;color:#1a65b8;border:none;padding:0;text-decoration:underline;font-weight:normal}#tcp-sug .rg{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 0}#tcp-sug input[type=text]{border:1px solid #aac4e0;border-radius:4px;padding:4px 7px;font-size:11px;width:260px;color:#002856}#tcp-sug .bar details{margin:0;width:100%}#tcp-sug #sug-stato{font-weight:bold;color:#1a5c1a}#tcp-sug .s{color:#556;font-size:11px}#tcp-sug .n{background:#002856;color:white;border-radius:3px;padding:1px 6px;font-weight:bold;font-size:11px}#tcp-sug h3{font-size:13px;border-bottom:1px solid #bdf3fc;padding:6px 0 4px;margin:14px 0 8px}#tcp-sug details{margin-top:12px;font-size:11px;line-height:1.6}#tcp-sug summary{cursor:pointer;font-weight:bold}'
++ '#tcp-sug .po{display:inline-block;background:#002856;color:#bdf3fc;border-radius:3px;padding:0 6px;font-size:10px;font-weight:bold;white-space:nowrap}#tcp-sug button.ch{background:white;color:#002856;border:1px solid #aac4e0;padding:3px 10px}#tcp-sug button.ch[aria-pressed=true]{background:#002856;color:white;border-color:#002856}#tcp-sug .gr{display:inline-flex;align-items:center;gap:4px;font-size:11px}#tcp-sug .di{font-weight:bold;color:#1a65b8;font-size:11px;line-height:1.35;margin:1px 0 2px;overflow:hidden;display:-webkit-box!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;cursor:help}#tcp-sug .dt{font-size:14px;font-weight:bold}#tcp-sug .p{display:flex;flex-direction:column;align-items:flex-start}#tcp-sug .p>*{max-width:100%}#tcp-sug .p .vai{margin-top:auto;background:#27ae60}#tcp-sug .sc{display:flex;flex-direction:column;gap:2px;margin:4px 0;padding:4px 7px;background:#eef4fc;border-radius:4px;font-size:11px}#tcp-sug .lk{background:none;color:#1a65b8;border:none;padding:0;text-decoration:underline;font-weight:normal}#tcp-sug .rg{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 0}#tcp-sug input[type=text]{border:1px solid #aac4e0;border-radius:4px;padding:4px 7px;font-size:11px;width:260px;color:#002856}#tcp-sug .bar details{margin:0;width:100%}#tcp-sug #sug-stato{font-weight:bold;color:#1a5c1a}#tcp-sug .s{color:#556;font-size:11px}#tcp-sug .n{background:#002856;color:white;border-radius:3px;padding:1px 6px;font-weight:bold;font-size:11px}#tcp-sug h3{font-size:13px;border-bottom:1px solid #bdf3fc;padding:6px 0 4px;margin:14px 0 8px}#tcp-sug details{margin-top:12px;font-size:11px;line-height:1.6}#tcp-sug summary{cursor:pointer;font-weight:bold}'
 + '@media(max-width:1000px){#tcp-sug .g{flex-direction:column}#tcp-sug .i{flex-basis:auto}}';
 
 function bag(c, t, tip) { return '<span class="b ' + c + '"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + esc(t) + '</span>'; }
@@ -351,7 +339,7 @@ function elenco(chiave, x) {
     }).join('') + '</div>';
 }
 function carta(p) {
-    var h = '<div class="p' + (p.scelti ? ' st' : '') + '"><div><span class="n">' + p.sigla + '</span> <b>' + esc(luoghi(p.E)) + '</b>' + molt(p.E) + ' <span class="po">imbarco ' + esc(porto(p.E.o.port) || '?') + '</span></div>';
+    var h = '<div class="p' + (p.scelti ? ' st' : '') + '"><div><span class="n">' + p.sigla + '</span> <b>' + esc(luoghi(p.E)) + '</b>' + molt(p.E) + ' <span class="po">imbarco ' + esc(porto(p.E.o.port) || '?') + '</span></div>' + dittaHtml(p.E);
     h += '<div><span class="dt">' + gma(p.E.q.giorno) + ' \u00b7 ' + orario(p.E.q) + '</span> <span class="s">(' + (p.gg ? 'giorno dopo' : 'stesso giorno') + ')</span> \u00b7 ' + esc(p.E.o.cont) + '</div>';
     h += '<div><b>' + (p.km < 5 ? 'stessa zona' : '~' + p.km + ' km') + '</b> tra scarico e carico' + (p.risp === null ? '' : ' \u00b7 <span title="Rispetto a due viaggi separati di andata e ritorno dai porti' + (p.vero ? ', con i km del tariffario' : ', con km in parte stimati') + '">risparmio ~' + p.risp + ' km (' + p.perc + '%)</span>') + '</div><div>';
     if (p.scelti) h += bag('ok', '\u2605 consigliata' + (p.scelti > 1 ? ' \u00d7' + p.scelti : ''), 'Fa parte della combinazione con pi\u00f9 riutilizzi e meno km');
@@ -363,7 +351,7 @@ function carta(p) {
     if (p.rivali.length) { var m = p.rivali.filter(function (x) { return x.scelti; }).map(function (x) { return x.sigla; });
         h += '<div class="s">Conteso con ' + p.rivali.map(function (x) { return x.sigla; }).join(', ') + (!p.scelti && m.length ? ' \u2014 conviene di pi\u00f9 a ' + m.join(', ') : '') + '</div>'; }
     h += elenco(p.sigla, p.E) || '<div class="s">' + esc(rif(p.E, 'reqBranch')) + '</div>';
-    return h + '<button class="vai" data-vai="' + p.sigla + '">Seleziona in Nuovi Viaggi</button></div>';
+    return h + '<button class="vai" data-vai="' + p.sigla + '">Seleziona in Nuovi Viaggi</button><button class="lk" style="margin-top:4px" data-rege="' + p.sigla + '">+ regola extra</button></div>';
 }
 // Porta in Nuovi Viaggi con import ed export gia' selezionati: da li' si spunta il gestionale e si abbina
 function vai(sigla) {
@@ -379,23 +367,42 @@ function vai(sigla) {
     var el = ci; while ((el = el.parentElement)) if (el.scrollTop) el.scrollTop = 0;
 }
 function stato(t) { var e = document.getElementById('sug-stato'); if (e) e.textContent = t; }
-function pannelloRegole() {
-    var l = regole();
-    return '<div class="bar"><details data-d="regole"' + (regoleAperte ? ' open' : '') + '><summary>Regole extra (' + l.length + ')</summary>'
-        + l.map(function (x, i) { return '<div class="rg"><b>' + esc(x.testo) + '</b> \u2192 ' + esc(AZIONI[x.azione]) + (x.azione === 'ore' ? ': ' + esc(x.ore) : '') + ' <button class="lk" data-del="' + i + '">elimina</button></div>'; }).join('')
-        + '<div class="rg"><label>Se il viaggio contiene <input type="text" id="sug-rt" placeholder="es. univergomma, scandicci" value="' + esc(bozza.testo) + '"></label>'
-        + '<select id="sug-ra">' + Object.keys(AZIONI).map(function (k) { return '<option value="' + k + '"' + (k === bozza.azione ? ' selected' : '') + '>' + AZIONI[k] + '</option>'; }).join('') + '</select>'
-        + '<label id="sug-ro"' + (bozza.azione === 'ore' ? '' : ' style="display:none"') + '>ore <input type="number" id="sug-rh" min="0.5" step="0.5" value="' + esc(bozza.ore) + '"></label><button data-a="addr">Aggiungi regola</button></div>'
-        + '<div class="s">Cerca in luogo, indirizzo e cliente. Pi\u00f9 parole separate da virgola devono esserci tutte.</div></details></div>';
+function descrivi(x) {
+    var a = x.azione === 'ore' ? x.ore + ' ore di scarico' : AZIONI[x.azione];
+    return (x.ditta ? '<b>' + esc(x.ditta) + '</b>' + (x.loc ? ' a <b>' + esc(x.loc) + '</b>' : ' in tutte le localit\u00e0') : 'Tutte le ditte di <b>' + esc(x.loc) + '</b>') + ' \u2192 ' + esc(a);
 }
-function pulito(x) { x = String(x || '').replace(/\s+/g, ' ').trim(); return x.length > 60 ? x.slice(0, 60).replace(/\s\S*$/, '') : x; }
+function pannelloRegole() {
+    var l = regole(), ord = leggi('tcp_mon_orders').filter(function (o) { return !o.missing; });
+    return '<div class="bar"><details data-d="regole"' + (regoleAperte ? ' open' : '') + '><summary>Regole extra (' + l.length + ')</summary>'
+        + l.map(function (x) {
+            var n = ord.filter(function (o) { return vale(x, o); }).length;
+            return '<div class="rg">' + descrivi(x) + ' <span class="s">(' + (n === 1 ? '1 viaggio in lista' : n + ' viaggi in lista') + ')</span> <button class="lk" data-mod="' + esc(x.id) + '">modifica</button> <button class="lk" data-del="' + esc(x.id) + '">rimuovi</button></div>'; }).join('')
+        + '<div class="rg" id="sug-form"><b>' + (inModifica ? 'Modifica regola' : 'Nuova regola') + '</b><label>Ditta <input type="text" id="sug-rd" value="' + esc(bozza.ditta) + '"></label>'
+        + '<label>Localit\u00e0 <input type="text" id="sug-rl" style="width:170px" value="' + esc(bozza.loc) + '"></label>'
+        + '<select id="sug-ra" aria-label="Cosa fare">' + Object.keys(AZIONI).map(function (k) { return '<option value="' + k + '"' + (k === bozza.azione ? ' selected' : '') + '>' + AZIONI[k] + '</option>'; }).join('') + '</select>'
+        + '<label id="sug-ro"' + (bozza.azione === 'ore' ? '' : ' style="display:none"') + '>ore <input type="number" id="sug-rh" min="0.5" step="0.5" value="' + esc(bozza.ore || 4) + '"></label><button data-a="addr">' + (inModifica ? 'Salva modifica' : 'Aggiungi regola') + '</button>'
+        + (inModifica || bozza.ditta || bozza.loc ? '<button class="lk" data-a="annr">annulla</button>' : '') + '</div>'
+        + '<div class="s">Basta una parte del nome della ditta. Se lasci vuota la ditta, la regola vale per tutte le ditte della localit\u00e0.</div></details></div>';
+}
+function apriForm(b, id) {
+    bozza = Object.assign({}, VUOTA, b); inModifica = id || null; regoleAperte = true; disegna();
+    var e = document.getElementById('sug-rd'); document.getElementById('sug-form').scrollIntoView({ block: 'center' }); e.focus(); e.select();
+}
+function dittaHtml(x) {
+    var d = String(x.o.place || '').replace(/\s+/g, ' ').trim(); if (!d) return '';
+    return '<div class="di" title="' + esc(d + (x.o.branch ? ' \u2014 cliente: ' + x.o.branch : '')) + '">' + esc(d) + '</div>';
+}
 function aggiungiRegola() {
-    bozza = { testo: document.getElementById('sug-rt').value.trim(), azione: document.getElementById('sug-ra').value, ore: parseFloat(document.getElementById('sug-rh').value) || 0 };
-    if (parti(bozza.testo).join('').length < 3) { stato('Scrivi almeno 3 lettere per la regola'); return; }
+    var v = function (i) { return document.getElementById(i).value.trim(); };
+    bozza = { ditta: v('sug-rd'), loc: v('sug-rl'), azione: v('sug-ra'), ore: parseFloat(v('sug-rh')) || 0 };
+    if (parti(bozza.ditta + ',' + bozza.loc).join('').length < 3) { stato('Scrivi la ditta o la localit\u00e0 della regola'); return; }
     if (bozza.azione === 'ore' && !(bozza.ore > 0)) { stato('Indica le ore di scarico'); return; }
-    var l = regole(), r = { testo: bozza.testo, azione: bozza.azione }; if (r.azione === 'ore') r.ore = bozza.ore; l.push(r);
+    var l = regole(), n = { id: inModifica || 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ditta: bozza.ditta, loc: bozza.loc, azione: bozza.azione, at: new Date().toISOString() };
+    if (n.azione === 'ore') n.ore = bozza.ore;
+    var i = l.findIndex(function (x) { return x.id === n.id; }), testo = i >= 0 ? 'Regola modificata' : 'Regola aggiunta';
+    if (i >= 0) l[i] = n; else l.push(n);
     try { salvaRegole(l); } catch (e) { stato('Regola non salvata: spazio del browser esaurito'); return; }
-    bozza = { testo: '', azione: 'preferisci', ore: 4 }; regoleAperte = true; aggiorna(); stato('Regola aggiunta');
+    bozza = Object.assign({}, VUOTA); inModifica = null; regoleAperte = true; aggiorna(); stato(testo);
 }
 
 function visibili() {
@@ -417,7 +424,7 @@ function unici(f) { return ultimo.gruppi.map(f).filter(function (v, i, a) { retu
 function disegna() {
     var c = document.getElementById('suggeriti-content'), u = ultimo, t = u.tar; if (!c) return;
     var h = '<style>' + CSS + '</style><div id="tcp-sug"><div class="bar"><b>Suggeriti</b><span class="s">calcolato alle ' + due(u.alle.getHours()) + ':' + due(u.alle.getMinutes()) + ' sui viaggi dell\u2019ultima scansione</span>'
-        + '<button data-a="ric" style="background:#27ae60">\u21bb Ricalcola suggerimenti</button><button data-a="copia">Copia risultato</button><label style="background:#1a65b8;color:white;border-radius:4px;padding:5px 12px;cursor:pointer;font-weight:bold">Carica tariffario km<input type="file" id="sug-file" accept=".xlsx,.xls" style="display:none"></label><span class="s">' + (KM ? 'tariffario del ' + new Date(KM.il).toLocaleDateString('it-IT') + ', ' + KM.nomi.length + ' porti' : 'tariffario non caricato: uso km stimati') + '</span><span id="sug-stato" role="status"></span></div><div class="bar">'
+        + '<button data-a="ric" style="background:#27ae60">\u21bb Ricalcola suggerimenti</button><button data-a="copia">Copia risultato</button><span class="s">' + (KM ? 'km dai porti: ' + esc(KM.fonte) : 'km dai porti: stimati') + '</span><span id="sug-stato" role="status"></span></div><div class="bar">'
         + '<label>Compagnia <select data-f="carrier">' + opz(filtro.carrier, unici(function (g) { return g.I.o.carrier; }), 'tutte') + '</select></label>'
         + gettoni('Sbarco', 'sbarco', unici(function (g) { return porto(g.I.o.port); })) + gettoni('Imbarco', 'imbarco', u.portiE.slice())
         + '<label>Scarichi dal <select data-f="dal">' + opzDate(filtro.dal, 'primo') + '</select></label><label>al <select data-f="al">' + opzDate(filtro.al, 'ultimo') + '</select></label>'
@@ -431,9 +438,9 @@ function disegna() {
         if (!v.length) h += '<p style="padding:16px 0">Nessun import da mostrare con questi filtri.</p>';
         v.forEach(function (g) {
             var d = gma(g.I.q.giorno), o = g.I.o; if (d !== gPrec) { h += '<h3>Scarichi di ' + d + '</h3>'; gPrec = d; }
-            h += '<div class="g"><div class="i"><span class="n">' + g.n + '</span> <b>' + esc(luoghi(g.I)) + '</b>' + molt(g.I) + ' <span class="po">sbarco ' + esc(porto(o.port) || '?') + '</span><br><span class="dt">' + gma(g.I.q.giorno) + ' \u00b7 ' + orario(g.I.q) + '</span><br><b>' + esc(o.carrier) + '</b> ' + esc(o.cont) + '<br>' + avvisi(g.I) + (g.I.soloDopo ? bag('rd', 'solo giorno dopo', 'Regola extra') : g.I.lento ? bag('rd', 'scarico lento', 'Regola extra') : '') + (g.I.ore ? bag('rd', g.I.ore + 'h di scarico', 'Regola extra') : '')
+            h += '<div class="g"><div class="i"><span class="n">' + g.n + '</span> <b>' + esc(luoghi(g.I)) + '</b>' + molt(g.I) + ' <span class="po">sbarco ' + esc(porto(o.port) || '?') + '</span>' + (dittaHtml(g.I) || '<br>') + '<span class="dt">' + gma(g.I.q.giorno) + ' \u00b7 ' + orario(g.I.q) + '</span><br><b>' + esc(o.carrier) + '</b> ' + esc(o.cont) + '<br>' + avvisi(g.I) + (g.I.soloDopo ? bag('rd', 'solo giorno dopo', 'Regola extra') : g.I.lento ? bag('rd', 'scarico lento', 'Regola extra') : '') + (g.I.ore ? bag('rd', g.I.ore + 'h di scarico', 'Regola extra') : '')
                 + (elenco('i' + g.n, g.I) || '<div class="s">' + esc(rif(g.I, 'contNr') || rif(g.I, 'reqBranch')) + '</div>')
-                + (pulito(o.place) ? '<div class="s">' + esc(pulito(o.place)) + '</div>' : '') + '<button class="lk" data-reg="' + g.n + '">+ regola extra</button></div><div class="pp">' + (g.prop.length ? g.prop.map(carta).join('') : '<span class="s">Nessuna proposta con queste regole</span>') + '</div></div>';
+                + '<button class="lk" data-reg="' + g.n + '">+ regola extra</button></div><div class="pp">' + (g.prop.length ? g.prop.map(carta).join('') : '<span class="s">Nessuna proposta con queste regole</span>') + '</div></div>';
         });
     }
     h += '<details><summary>Da dove vengono i km</summary>Porto\u2013localit\u00e0: ' + (KM ? 'tariffario caricato, stima solo se la localit\u00e0 manca' : 'stima') + '. Scarico\u2013carico: stima, linea d\u2019aria \u00d7 ' + t.fattore.toFixed(2).replace('.', ',') + (t.usata ? ', ricavato da ' + t.n + ' tue Tratte. Errore tipico sul giro completo \u00b1' + Math.round(t.errTipico * 100) + '%, nel 90% dei casi entro \u00b1' + Math.round(t.err90 * 100) + '%.' : ' (valore standard: ' + (t.n < 10 ? 'solo ' + t.n + ' Tratte confrontabili' : 'dalle Tratte risulta ' + t.trovato.toFixed(2).replace('.', ',') + ', valore anomalo') + ').') + '</details>';
@@ -476,15 +483,15 @@ if (box) {
         } if (a === 'copia') copia(e.target); if (a === 'addr') aggiungiRegola();
         var attr = function (n) { return e.target.getAttribute ? e.target.getAttribute(n) : null; };
         if (attr('data-vai')) vai(attr('data-vai'));
-        if (attr('data-del') !== null) { var lr = regole(); lr.splice(+attr('data-del'), 1); salvaRegole(lr); regoleAperte = true; aggiorna(); }
-        if (attr('data-reg')) {
-            var gr = ultimo.gruppi.find(function (x) { return x.n === +attr('data-reg'); });
-            bozza = { testo: pulito(gr.I.o.place) || gr.I.pos[gr.I.pos.length - 1].nome.toLowerCase(), azione: 'preferisci', ore: 4 }; regoleAperte = true; disegna();
-            var rt = document.getElementById('sug-rt'); rt.scrollIntoView({ block: 'center' }); rt.focus(); rt.select();
-        } });
+        if (attr('data-del')) { salvaRegole(regole().filter(function (x) { return x.id !== attr('data-del'); })); if (inModifica === attr('data-del')) { inModifica = null; bozza = Object.assign({}, VUOTA); } regoleAperte = true; aggiorna(); stato('Regola rimossa'); }
+        if (attr('data-mod')) { var rm = regole().find(function (x) { return x.id === attr('data-mod'); }); if (rm) apriForm(rm, rm.id); }
+        if (a === 'annr') { inModifica = null; bozza = Object.assign({}, VUOTA); disegna(); }
+        var da = function (x, azione) { var d = String(x.o.place || '').replace(/\s+/g, ' ').trim(), l = x.pos[azione === 'maiE' ? 0 : x.pos.length - 1]; apriForm({ ditta: d.replace(/,/g, ' '), loc: l.orig || l.nome, azione: azione }); };
+        if (attr('data-reg')) da(ultimo.gruppi.find(function (x) { return x.n === +attr('data-reg'); }).I, 'preferisci');
+        if (attr('data-rege')) ultimo.gruppi.forEach(function (x) { x.prop.forEach(function (p) { if (p.sigla === attr('data-rege')) da(p.E, 'maiE'); }); });
+    });
     box.addEventListener('toggle', function (e) { if (e.target.getAttribute('data-d') === 'regole') regoleAperte = e.target.open; }, true);
     box.addEventListener('change', function (e) {
-        if (e.target.id === 'sug-file') { if (e.target.files[0]) caricaTariffario(e.target.files[0]); return; }
         if (e.target.id === 'sug-ra') { document.getElementById('sug-ro').style.display = e.target.value === 'ore' ? '' : 'none'; return; }
         if (e.target.getAttribute('data-s')) { scelte[e.target.getAttribute('data-s')] = e.target.value; return; }
         var f = e.target.getAttribute('data-f'), r = e.target.getAttribute('data-r');
@@ -492,6 +499,7 @@ if (box) {
         if (r) { var v = parseFloat(e.target.value); if (v >= 0 && !(r === 'velocita' && v < 10)) R[r] = v; aggiorna(); }
     });
 }
-db('readonly', function (o) { return o.get('km_tariffario'); }).then(function (v) { if (v && v.porti) { KM = v; if (ultimo) aggiorna(); } }).catch(function () {});
+caricaKm();
+try { indexedDB.deleteDatabase('tcp_src'); } catch (e) {}   // archivio usato solo dalla versione precedente
 window.tcpSuggeriti = { aggiorna: aggiorna, _calcola: calcola, _trova: trova, _tappe: tappe, _ar: andataRitorno };
 })();
