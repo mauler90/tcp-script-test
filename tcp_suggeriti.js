@@ -11,7 +11,7 @@ var CAP="AG:92010,2543,7326;92011,2441,7393;92012,2519,7434;92013,2604,6969;9201
 
 
 // Regole modificabili dalla scheda (valgono finche' la finestra resta aperta)
-var R = { kmMax: 300, kmMattina: 200, kmDopo: 450, oreScarico: 2, velocita: 80, ritardo: 60, oraDopo: 12, risparmio: 20, chiusura: 12 };
+var R = { kmMax: 300, kmMattina: 200, kmDopo: 450, oreScarico: 2, velocita: 80, ritardo: 60, oraDopo: 12, risparmio: 20, simile: 60, chiusura: 12 };
 var MIN_SCARICO_VELOCE = 30;   // minuti: lo scarico piu' rapido previsto
 var PESO_STRETTA = 50;         // una proposta stretta "vale" 50 km in piu'
 var PESO_ORARIO = 20;          // orario da confermare: 20 km in piu'
@@ -303,8 +303,28 @@ function valuta(I, E, fatt) {
     }
     var stesso = !!porto(I.o.port) && porto(I.o.port) === porto(E.o.port);
     return { I: I, E: E, gg: gg, km: km, stretta: stretta, orario: orario, nota: nota, stesso: stesso, risp: risp, perc: perc, vero: vero, reale: reale || aria < 1, lento: lento,
-             // Prima chi fa risparmiare piu' km; a parita', il ricarico piu' vicino e poi quello in giornata
-             peso: 3000 - (risp || 0) + km * 0.01 + (stretta ? PESO_STRETTA : 0) + (orario ? PESO_ORARIO : 0) + (lento ? 3000 : 0) + gg * 0.5 };
+             val: (risp || 0) - (stretta ? PESO_STRETTA : 0) - (orario ? PESO_ORARIO : 0) };
+}
+
+// \u2500\u2500 Ordine: prima chi fa risparmiare piu' km; tra proposte con risparmio simile, il ricarico piu' vicino \u2500\u2500
+// Gli scarichi lenti con ricarico in giornata restano in fondo.
+function meglio(a, b) { if (a.lento !== b.lento) return !a.lento; return Math.abs(a.val - b.val) >= R.simile ? a.val > b.val : a.km < b.km; }
+function ordina(lista) {
+    var fatto = [];
+    [false, true].forEach(function (lento) {
+        var resto = lista.filter(function (p) { return p.lento === lento; }), da = fatto.length;
+        while (resto.length) {
+            var top = Math.max.apply(null, resto.map(function (p) { return p.val; })), scelta = null;
+            resto.forEach(function (p) {
+                if (p.val !== top && top - p.val >= R.simile) return;
+                if (!scelta || p.km < scelta.km || (p.km === scelta.km && (p.val > scelta.val || (p.val === scelta.val && (p.gg < scelta.gg || (p.gg === scelta.gg && p.E.q.min < scelta.E.q.min)))))) scelta = p;
+            });
+            resto.splice(resto.indexOf(scelta), 1); fatto.push(scelta);
+        }
+        // Costo per la combinazione migliore: chi sta prima in lista non vale mai meno di chi sta dopo
+        for (var i = fatto.length - 1, m = -Infinity; i >= da; i--) { m = Math.max(m, fatto[i].val); fatto[i].peso = 3000 - m + (i - da) * 0.01 + (lento ? 3000 : 0); }
+    });
+    return fatto;
 }
 
 // \u2500\u2500 Combinazione migliore: piu' riutilizzi possibile, poi stesso porto, poi piu' km risparmiati \u2500\u2500
@@ -362,9 +382,9 @@ function calcola() {
     var tar = tara(), E = Array.from(exp.values()), portiE = E.map(function (e) { return porto(e.o.port); }).filter(function (v, i, a) { return v && a.indexOf(v) === i; }).sort();
     if (filtro.imbarco.length) E = E.filter(function (e) { return filtro.imbarco.indexOf(porto(e.o.port)) >= 0; });
     var gruppi = Array.from(imp.values()).map(function (I) {
-        var v = E.map(function (e) { return nasc[I.h + '-' + e.h] ? null : valuta(I, e, tar.fattore); }).filter(Boolean).sort(function (a, b) { return a.peso - b.peso; });
-        var st = v.filter(function (p) { return p.stesso; }), al = v.filter(function (p) { return !p.stesso; }), prop = st.slice(0, 3);
-        if (prop.length === 3) { if (al.length && al[0].peso < prop[2].peso) prop[2] = al[0]; /* altro porto al terzo posto, se fa risparmiare di piu' */ }
+        var v = E.map(function (e) { return nasc[I.h + '-' + e.h] ? null : valuta(I, e, tar.fattore); }).filter(Boolean);
+        var st = ordina(v.filter(function (p) { return p.stesso; })), al = ordina(v.filter(function (p) { return !p.stesso; })), prop = st.slice(0, 3);
+        if (prop.length === 3) { if (al.length && meglio(al[0], prop[2])) prop[2] = al[0]; /* altro porto al terzo posto, se fa risparmiare di piu' */ }
         else prop = prop.concat(al.slice(0, 3 - prop.length));
         prop.forEach(function (p) {
             p.annullata = I.tutti.some(function (i) { return p.E.tutti.some(function (e) { return annullate[(i.contNr || i.id) + '|' + (e.contNr || e.id)]; }); });
@@ -500,7 +520,7 @@ function disegna() {
         + gettoni('Sbarco', 'sbarco', unici(function (g) { return porto(g.I.o.port); })) + gettoni('Imbarco', 'imbarco', u.portiE.slice())
         + '<label>Scarichi dal <select data-f="dal">' + opzDate(filtro.dal, 'primo') + '</select></label><label>al <select data-f="al">' + opzDate(filtro.al, 'ultimo') + '</select></label>'
         + '<label><input type="checkbox" data-f="conProposte"' + (filtro.conProposte ? ' checked' : '') + '> solo import con proposte</label><button class="ch" data-a="azz">Azzera filtri</button></div><div class="bar"><b style="font-size:11px">Regole</b>'
-        + [['kmMax', 'Km max in giornata', 10], ['kmMattina', 'Km max se scarica dopo le 8', 10], ['kmDopo', 'Km max giorno dopo', 10], ['oreScarico', 'Ore di scarico', 0.5], ['velocita', 'Km/h', 5], ['ritardo', 'Ritardo max (min)', 10], ['oraDopo', 'Giorno dopo: carico entro le ore', 1], ['risparmio', 'Risparmio min (%)', 5], ['chiusura', 'Programma del giorno dopo chiuso dalle ore', 1]].map(function (x) {
+        + [['kmMax', 'Km max in giornata', 10], ['kmMattina', 'Km max se scarica dopo le 8', 10], ['kmDopo', 'Km max giorno dopo', 10], ['oreScarico', 'Ore di scarico', 0.5], ['velocita', 'Km/h', 5], ['ritardo', 'Ritardo max (min)', 10], ['oraDopo', 'Giorno dopo: carico entro le ore', 1], ['risparmio', 'Risparmio min (%)', 5], ['simile', 'Risparmio simile: prima il pi\u00f9 vicino, entro km', 10], ['chiusura', 'Programma del giorno dopo chiuso dalle ore', 1]].map(function (x) {
             return '<label>' + x[1] + ' <input type="number" min="0" step="' + x[2] + '" data-r="' + x[0] + '" value="' + R[x[0]] + '"></label>'; }).join('') + '</div>' + pannelloRegole();
     if (!u.ordini) h += '<p style="padding:20px">Nessun viaggio salvato: fai prima <b>Esegui Scansione</b> dal gestionale.</p>';
     else {
