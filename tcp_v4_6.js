@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         S.R.C - Script Riutilizzo Container
 // @namespace    http://tampermonkey.net/
-// @version      3.4
+// @version      3.5
 // @description  S.R.C - Script Riutilizzo Container per C.r.t. | (c) 2026 Vittorio Zingoni - All rights reserved
 // @match        *://*/*
 // @grant        none
@@ -1145,6 +1145,8 @@ waitForTable(function() {
 
 
 // ── Chiavi storage ──
+// Cartella da cui e' stato caricato lo script: serve per caricare tcp_suggeriti.js dallo stesso posto
+const TCP_BASE = ((document.currentScript && document.currentScript.src) || 'https://mauler90.github.io/tcp-script/tcp_v4_6.js').split('?')[0].replace(/[^\/]*$/, '');
 const SK  = 'tcp_mon_state';    // sessionStorage: stato running/settings
 const OK  = 'tcp_mon_orders';   // localStorage: ordini raccolti
 const PK  = 'tcp_mon_pairs';    // localStorage: coppie abbinate
@@ -1971,6 +1973,18 @@ function applyTTFilter(){
     if(typeof updCounter==='function')updCounter();
 }
 
+// ── SUGGERITI (file separato tcp_suggeriti.js, caricato solo quando si apre la scheda) ──
+function tcpApriSuggeriti(){
+    if(window.tcpSuggeriti){window.tcpSuggeriti.aggiorna();return;}
+    if(window._sugInCorso)return;
+    window._sugInCorso=true;
+    var s=document.createElement('script');
+    s.src='${TCP_BASE}tcp_suggeriti.js?v='+Date.now();
+    s.onload=function(){window._sugInCorso=false;if(window.tcpSuggeriti)window.tcpSuggeriti.aggiorna();};
+    s.onerror=function(){window._sugInCorso=false;var c=document.getElementById('suggeriti-content');if(c)c.textContent='Impossibile caricare tcp_suggeriti.js: controlla che sia stato caricato accanto allo script.';};
+    document.head.appendChild(s);
+}
+
 // ── TAB ──
 function showTab(t){
     document.querySelectorAll('.tb').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
@@ -1983,6 +1997,7 @@ function showTab(t){
     const editFlt2=document.getElementById('btn-edit-float');if(editFlt2)editFlt2.style.display='none';
     if(t==='pairs')rPairs();
     if(t==='planner')rPlanner();
+    if(t==='suggeriti')tcpApriSuggeriti();
     if(t==='syncreport'){
         var _srEl=document.getElementById('sr-timestamps');
         if(_srEl){
@@ -4864,6 +4879,7 @@ document.addEventListener('DOMContentLoaded',()=>{cleanExpired();rPairs();rPlann
 <div class="tabbar">
     <button class="tb on" data-t="viaggi" onclick="showTab('viaggi')">📋 Nuovi Viaggi (${orders.length})</button>
     <button class="tb" data-t="pairs" onclick="showTab('pairs')">🔗 Riutilizzi (${pairs.length})</button>
+    <button class="tb" data-t="suggeriti" onclick="showTab('suggeriti')">&#128161; Suggeriti</button>
     <button class="tb" data-t="planner" onclick="showTab('planner')">📅 Planner</button>
     <button class="tb" data-t="tratte" onclick="showTab('tratte')">🗺️ Tratte</button>
     <button class="tb" data-t="tariffario" onclick="showTab('tariffario')">💰 Tariffario</button>
@@ -4960,6 +4976,8 @@ document.addEventListener('DOMContentLoaded',()=>{cleanExpired();rPairs();rPlann
     </div>
     <div id="pairs-content" style="padding:6px 16px;">${pairsHtml(pairs)}</div>
 </div>
+
+<div id="t-suggeriti" class="tc" style="flex:1;overflow-y:auto;"><div id="suggeriti-content">Carico i suggerimenti&#8230;</div></div>
 
 <div id="t-planner" class="tc" style="flex:1;overflow-y:auto;">
     <div class="pl-nav">
