@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         S.R.C - Script Riutilizzo Container
 // @namespace    http://tampermonkey.net/
-// @version      3.5
+// @version      3.6
 // @description  S.R.C - Script Riutilizzo Container per C.r.t. | (c) 2026 Vittorio Zingoni - All rights reserved
 // @match        *://*/*
 // @grant        none
@@ -5095,7 +5095,7 @@ window.tcpRenderTratte=function(){
     if(!tratte.length){el.innerHTML='<p style="color:#aaa;text-align:center;padding:30px;font-size:13px;">Nessuna tratta salvata.</p>';return;}
     el.innerHTML=tratte.map(function(t,idx){
         var bg=idx%2===0?"#f8fbff":"white";
-        var id=t.id.replace(/'/g,"\\'");
+        var id=t.id.replace(/'/g,"\\\\'");
         var sc=t.scarico.replace(/"/g,'&#34;');
         var ca=t.carico.replace(/"/g,'&#34;');
         return '<table style="width:100%;border-collapse:collapse;background:'+bg+';border:1px solid #d0dff0;border-radius:4px;margin-bottom:4px;font-size:12px;"><tr>'
@@ -5110,7 +5110,7 @@ window.tcpRenderTratte=function(){
             +(t.tappa?' <span style="color:#1a7a1a;font-weight:bold;font-size:11px;">(ferma '+t.tappa+')</span>':'')
             +'</td>'
             +'<td style="white-space:nowrap;padding:5px 8px;width:1px;">'
-            +'<button onclick="tcpDeleteTratta(\''+id+'\')" style="background:#a93226;color:white;border:none;border-radius:3px;padding:2px 8px;cursor:pointer;font-size:10px;">✕</button>'
+            +'<button onclick="tcpDeleteTratta(\\''+id+'\\')" style="background:#a93226;color:white;border:none;border-radius:3px;padding:2px 8px;cursor:pointer;font-size:10px;">✕</button>'
             +'</td></tr></table>';
     }).join('');
 };
@@ -5121,8 +5121,7 @@ window.tcpScaricaTariffario=function(){
     tar.sort(function(a,b){return a.km-b.km;}).forEach(function(r){
         rows.push(r.km+';'+(r.c20||'')+';'+(r.c40||''));
     });
-    var csv='﻿'+rows.join('
-');
+    var csv='﻿'+rows.join(String.fromCharCode(10));
     var blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
     var a=document.createElement('a');
     a.href=URL.createObjectURL(blob);
