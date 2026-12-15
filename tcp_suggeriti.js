@@ -11,9 +11,8 @@ var CAP="AG:92010,2543,7326;92011,2441,7393;92012,2519,7434;92013,2604,6969;9201
 
 
 // Regole modificabili dalla scheda (valgono finche' la finestra resta aperta)
-var R = { kmMax: 300, kmMattina: 200, oreScarico: 2, velocita: 80, ritardo: 60, oraDopo: 12, risparmio: 20, chiusura: 12 };
+var R = { kmMax: 300, kmMattina: 200, kmDopo: 450, oreScarico: 2, velocita: 80, ritardo: 60, oraDopo: 12, risparmio: 20, chiusura: 12 };
 var MIN_SCARICO_VELOCE = 30;   // minuti: lo scarico piu' rapido previsto
-var KM_VICINO_ALTRO = 100;     // altro porto: entro questi km gli si riserva il terzo posto
 var PESO_STRETTA = 50;         // una proposta stretta "vale" 50 km in piu'
 var PESO_ORARIO = 20;          // orario da confermare: 20 km in piu'
 var filtro = { carrier: '', sbarco: [], imbarco: [], dal: '', al: '', conProposte: true };
@@ -265,10 +264,11 @@ function valuta(I, E, fatt) {
     if (gg === 1) { var dopo = new Date(I.q.giorno.getFullYear(), I.q.giorno.getMonth(), I.q.giorno.getDate() + 1); if (nonLavorativo(dopo)) return null;
         if (E.q.noto && E.q.min > R.oraDopo * 60) return null; }   // giorno dopo: solo carichi del mattino, l'autista non deve restare fermo
     var ult = I.pos[I.pos.length - 1], pri = E.pos[0];
+    var limite = gg ? R.kmDopo : R.kmMax;
     var aria = linea(ult, pri), k = chiave(ult, pri), reale = STRADA[k] >= 0;
-    if (!reale && STRADA[k] === undefined && aria >= 1 && aria * 1.1 <= R.kmMax) daChiedere[k] = 1;
+    if (!reale && STRADA[k] === undefined && aria >= 1 && aria * 1.1 <= limite) daChiedere[k] = 1;
     var km = reale ? STRADA[k] : Math.round(aria * fatt);
-    if (km > R.kmMax) return null;
+    if (km > limite) return null;
     // Risparmio: due viaggi andata e ritorno dai porti contro porto > scarico > carico > porto.
     // I tratti tra le tappe ci sono in entrambi i casi, quindi contano solo nella percentuale.
     var ultE = E.pos[E.pos.length - 1], i1 = andataRitorno(I.o.port, I.pos[0], fatt), i2 = andataRitorno(I.o.port, ult, fatt), e1 = andataRitorno(E.o.port, pri, fatt), e2 = andataRitorno(E.o.port, ultE, fatt), risp = null, perc = null, vero = false;
@@ -303,10 +303,11 @@ function valuta(I, E, fatt) {
     }
     var stesso = !!porto(I.o.port) && porto(I.o.port) === porto(E.o.port);
     return { I: I, E: E, gg: gg, km: km, stretta: stretta, orario: orario, nota: nota, stesso: stesso, risp: risp, perc: perc, vero: vero, reale: reale || aria < 1, lento: lento,
-             peso: km + (stretta ? PESO_STRETTA : 0) + (orario ? PESO_ORARIO : 0) + (lento ? 500 : 0) + gg * 0.5 };
+             // Prima chi fa risparmiare piu' km; a parita', il ricarico piu' vicino e poi quello in giornata
+             peso: 3000 - (risp || 0) + km * 0.01 + (stretta ? PESO_STRETTA : 0) + (orario ? PESO_ORARIO : 0) + (lento ? 3000 : 0) + gg * 0.5 };
 }
 
-// \u2500\u2500 Combinazione migliore: piu' riutilizzi possibile, poi stesso porto, poi meno km \u2500\u2500
+// \u2500\u2500 Combinazione migliore: piu' riutilizzi possibile, poi stesso porto, poi piu' km risparmiati \u2500\u2500
 function combina(gruppi) {
     var nodi = 2, archi = [], adj = [[], []], idE = new Map();
     function nodo() { adj.push([]); return nodi++; }
@@ -316,7 +317,7 @@ function combina(gruppi) {
         var ni = nodo(); arco(0, ni, g.I.tutti.length, 0);
         g.prop.forEach(function (p) {
             if (!idE.has(p.E)) { var ne = nodo(); idE.set(p.E, ne); arco(ne, 1, p.E.tutti.length, 0); }
-            arco(ni, idE.get(p.E), 99, p.peso + (p.stesso ? 0 : 1000), p);
+            arco(ni, idE.get(p.E), 99, p.peso + (p.stesso ? 0 : 3000), p);
         });
     });
     for (;;) {
@@ -363,7 +364,7 @@ function calcola() {
     var gruppi = Array.from(imp.values()).map(function (I) {
         var v = E.map(function (e) { return nasc[I.h + '-' + e.h] ? null : valuta(I, e, tar.fattore); }).filter(Boolean).sort(function (a, b) { return a.peso - b.peso; });
         var st = v.filter(function (p) { return p.stesso; }), al = v.filter(function (p) { return !p.stesso; }), prop = st.slice(0, 3);
-        if (prop.length === 3) { if (al.length && al[0].km <= KM_VICINO_ALTRO && al[0].km < prop[2].km) prop[2] = al[0]; }
+        if (prop.length === 3) { if (al.length && al[0].peso < prop[2].peso) prop[2] = al[0]; /* altro porto al terzo posto, se fa risparmiare di piu' */ }
         else prop = prop.concat(al.slice(0, 3 - prop.length));
         prop.forEach(function (p) {
             p.annullata = I.tutti.some(function (i) { return p.E.tutti.some(function (e) { return annullate[(i.contNr || i.id) + '|' + (e.contNr || e.id)]; }); });
@@ -410,8 +411,8 @@ function elenco(chiave, x) {
 function carta(p) {
     var h = '<div class="p' + (p.scelti ? ' st' : '') + '"><div><span class="n">' + p.sigla + '</span> <b>' + esc(luoghi(p.E)) + '</b>' + molt(p.E) + ' <span class="po">imbarco ' + esc(porto(p.E.o.port) || '?') + '</span></div>' + dittaHtml(p.E);
     h += '<div><span class="dt">' + gma(p.E.q.giorno) + ' \u00b7 ' + orario(p.E.q) + '</span> <span class="s">(' + (p.gg ? 'giorno dopo' : 'stesso giorno') + ')</span> \u00b7 ' + esc(p.E.o.cont) + '</div>';
-    h += '<div><b>' + (p.km < 5 ? 'stessa zona' : (p.reale ? '' : '~') + p.km + ' km') + '</b> tra scarico e carico' + (p.risp === null ? '' : ' \u00b7 <span title="Rispetto a due viaggi separati di andata e ritorno dai porti' + (p.vero ? ', con i km del tariffario' : ', con km in parte stimati') + '">risparmio ~' + p.risp + ' km (' + p.perc + '%)</span>') + '</div><div>';
-    if (p.scelti) h += bag('ok', '\u2605 consigliata' + (p.scelti > 1 ? ' \u00d7' + p.scelti : ''), 'Fa parte della combinazione con pi\u00f9 riutilizzi e meno km');
+    h += '<div><b>' + (p.km < 5 ? 'stessa zona' : (p.reale ? '' : '~') + p.km + ' km') + '</b> tra scarico e carico' + (p.risp === null ? '' : ' \u00b7 <span title="Rispetto a due viaggi separati di andata e ritorno dai porti' + (p.vero ? ', con i km del tariffario' : ', con km in parte stimati') + '"><b>risparmio ~' + p.risp + ' km</b> (' + p.perc + '%)</span>') + '</div><div>';
+    if (p.scelti) h += bag('ok', '\u2605 consigliata' + (p.scelti > 1 ? ' \u00d7' + p.scelti : ''), 'Fa parte della combinazione con pi\u00f9 riutilizzi e pi\u00f9 km risparmiati');
     h += p.stesso ? bag('ok', 'stesso porto') : bag('al', 'altro porto');
     if (p.lento) h += bag('rd', 'in giornata: rischio ritardo', 'L\u2019import ha lo scarico lento: di solito il ricarico va al giorno dopo');
     if (p.stretta) h += bag('wr', 'stretta', p.nota); if (p.orario) h += bag('wr', 'orario da confermare');
@@ -499,11 +500,11 @@ function disegna() {
         + gettoni('Sbarco', 'sbarco', unici(function (g) { return porto(g.I.o.port); })) + gettoni('Imbarco', 'imbarco', u.portiE.slice())
         + '<label>Scarichi dal <select data-f="dal">' + opzDate(filtro.dal, 'primo') + '</select></label><label>al <select data-f="al">' + opzDate(filtro.al, 'ultimo') + '</select></label>'
         + '<label><input type="checkbox" data-f="conProposte"' + (filtro.conProposte ? ' checked' : '') + '> solo import con proposte</label><button class="ch" data-a="azz">Azzera filtri</button></div><div class="bar"><b style="font-size:11px">Regole</b>'
-        + [['kmMax', 'Km max', 10], ['kmMattina', 'Km max se scarica dopo le 8', 10], ['oreScarico', 'Ore di scarico', 0.5], ['velocita', 'Km/h', 5], ['ritardo', 'Ritardo max (min)', 10], ['oraDopo', 'Giorno dopo: carico entro le ore', 1], ['risparmio', 'Risparmio min (%)', 5], ['chiusura', 'Programma del giorno dopo chiuso dalle ore', 1]].map(function (x) {
+        + [['kmMax', 'Km max in giornata', 10], ['kmMattina', 'Km max se scarica dopo le 8', 10], ['kmDopo', 'Km max giorno dopo', 10], ['oreScarico', 'Ore di scarico', 0.5], ['velocita', 'Km/h', 5], ['ritardo', 'Ritardo max (min)', 10], ['oraDopo', 'Giorno dopo: carico entro le ore', 1], ['risparmio', 'Risparmio min (%)', 5], ['chiusura', 'Programma del giorno dopo chiuso dalle ore', 1]].map(function (x) {
             return '<label>' + x[1] + ' <input type="number" min="0" step="' + x[2] + '" data-r="' + x[0] + '" value="' + R[x[0]] + '"></label>'; }).join('') + '</div>' + pannelloRegole();
     if (!u.ordini) h += '<p style="padding:20px">Nessun viaggio salvato: fai prima <b>Esegui Scansione</b> dal gestionale.</p>';
     else {
-        h += '<p style="margin-bottom:4px"><b>' + u.tot + ' riutilizzi possibili insieme</b> su ' + u.nImp + ' import e ' + u.nExp + ' export liberi' + (filtro.imbarco.length ? ' con imbarco ' + esc(filtro.imbarco.join(', ')) : '') + '. Import mostrati: ' + visibili().length + ' su ' + u.gruppi.length + '. Il bordo verde indica la combinazione migliore. Ricarichi a partire da <b>' + gma(u.primo) + '</b>.</p>';
+        h += '<p style="margin-bottom:4px"><b>' + u.tot + ' riutilizzi possibili insieme</b>, circa ' + u.gruppi.reduce(function (t, g) { return t + g.prop.reduce(function (a, p) { return a + (p.scelti || 0) * (p.risp || 0); }, 0); }, 0).toLocaleString('it-IT') + ' km risparmiati, su ' + u.nImp + ' import e ' + u.nExp + ' export liberi' + (filtro.imbarco.length ? ' con imbarco ' + esc(filtro.imbarco.join(', ')) : '') + '. Import mostrati: ' + visibili().length + ' su ' + u.gruppi.length + '. Il bordo verde indica la combinazione migliore. Ricarichi a partire da <b>' + gma(u.primo) + '</b>.</p>';
         var v = visibili(), gPrec = '';
         if (!v.length) h += '<p style="padding:16px 0">Nessun import da mostrare con questi filtri.</p>';
         v.forEach(function (g) {
