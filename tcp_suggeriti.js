@@ -53,10 +53,13 @@ function nonLavorativo(d) {
     return d.getTime() === pasquetta(d.getFullYear()).getTime();
 }
 
-// Primo giorno di ricarico ancora programmabile: domani, oppure dopodomani se il programma di domani e' chiuso
+// Primo giorno di ricarico ancora programmabile: domani. Dalle 12 e' chiuso il programma del prossimo
+// giorno lavorativo (venerdi' quello di lunedi'), che resta chiuso per tutto il fine settimana e i festivi.
 function primoGiorno() {
-    var n = new Date(), chiuso = n.getHours() * 60 + n.getMinutes() >= R.chiusura * 60;
-    return new Date(n.getFullYear(), n.getMonth(), n.getDate() + (chiuso ? 2 : 1));
+    var n = new Date(), g = function (k) { return new Date(n.getFullYear(), n.getMonth(), n.getDate() + k); };
+    if (!nonLavorativo(g(0)) && n.getHours() * 60 + n.getMinutes() < R.chiusura * 60) return g(1);
+    var k = 1; while (nonLavorativo(g(k))) k++;
+    return g(k + 1);
 }
 
 // \u2500\u2500 Localita' \u2500\u2500
@@ -275,6 +278,10 @@ function valuta(I, E, fatt) {
             nota = 'con ' + ore + 'h di scarico arrivi alle ' + ora(arrivo) + ', ' + Math.round(tardi) + ' min dopo l\u2019orario';
             if (veloce <= E.q.min) nota += '; puntuale se scarica in ' + Math.max(MIN_SCARICO_VELOCE, Math.floor((ore * 60 * I.pos.length - tardi) / I.pos.length / 5) * 5) + ' min';
         } else nota = 'arrivo previsto alle ' + ora(arrivo);
+        if (lento) {   // durata dello scarico incerta: conta il margine, non un orario di arrivo calcolato
+            var m = Math.floor((E.q.min - I.q.min - interni - viaggio) / I.pos.length / 15) * 15;
+            nota = 'in orario se lo scarico dura al massimo ' + (m >= 60 ? Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + m % 60 + ' min' : '') : m + ' min') + (I.pos.length > 1 ? ' per tappa' : '');
+        }
     }
     var stesso = !!porto(I.o.port) && porto(I.o.port) === porto(E.o.port);
     return { I: I, E: E, gg: gg, km: km, stretta: stretta, orario: orario, nota: nota, stesso: stesso, risp: risp, perc: perc, vero: vero, reale: reale || aria < 1, lento: lento,
@@ -387,7 +394,7 @@ function carta(p) {
     h += '<div><b>' + (p.km < 5 ? 'stessa zona' : (p.reale ? '' : '~') + p.km + ' km') + '</b> tra scarico e carico' + (p.risp === null ? '' : ' \u00b7 <span title="Rispetto a due viaggi separati di andata e ritorno dai porti' + (p.vero ? ', con i km del tariffario' : ', con km in parte stimati') + '">risparmio ~' + p.risp + ' km (' + p.perc + '%)</span>') + '</div><div>';
     if (p.scelti) h += bag('ok', '\u2605 consigliata' + (p.scelti > 1 ? ' \u00d7' + p.scelti : ''), 'Fa parte della combinazione con pi\u00f9 riutilizzi e meno km');
     h += p.stesso ? bag('ok', 'stesso porto') : bag('al', 'altro porto');
-    if (p.lento) h += bag('rd', 'scarico lento', 'Regola extra: di solito il ricarico va al giorno dopo');
+    if (p.lento) h += bag('rd', 'in giornata: rischio ritardo', 'L\u2019import ha lo scarico lento: di solito il ricarico va al giorno dopo');
     if (p.stretta) h += bag('wr', 'stretta', p.nota); if (p.orario) h += bag('wr', 'orario da confermare');
     if (p.annullata) h += bag('rd', 'gi\u00e0 annullata in passato'); h += avvisi(p.E) + '</div>';
     if (p.nota) h += '<div class="s">' + esc(p.nota.charAt(0).toUpperCase() + p.nota.slice(1)) + '</div>';
@@ -473,7 +480,7 @@ function disegna() {
         + gettoni('Sbarco', 'sbarco', unici(function (g) { return porto(g.I.o.port); })) + gettoni('Imbarco', 'imbarco', u.portiE.slice())
         + '<label>Scarichi dal <select data-f="dal">' + opzDate(filtro.dal, 'primo') + '</select></label><label>al <select data-f="al">' + opzDate(filtro.al, 'ultimo') + '</select></label>'
         + '<label><input type="checkbox" data-f="conProposte"' + (filtro.conProposte ? ' checked' : '') + '> solo import con proposte</label><button class="ch" data-a="azz">Azzera filtri</button></div><div class="bar"><b style="font-size:11px">Regole</b>'
-        + [['kmMax', 'Km max', 10], ['kmMattina', 'Km max se scarica dopo le 8', 10], ['oreScarico', 'Ore di scarico', 0.5], ['velocita', 'Km/h', 5], ['ritardo', 'Ritardo max (min)', 10], ['oraDopo', 'Giorno dopo: carico entro le ore', 1], ['risparmio', 'Risparmio min (%)', 5], ['chiusura', 'Programma di domani chiuso dalle ore', 1]].map(function (x) {
+        + [['kmMax', 'Km max', 10], ['kmMattina', 'Km max se scarica dopo le 8', 10], ['oreScarico', 'Ore di scarico', 0.5], ['velocita', 'Km/h', 5], ['ritardo', 'Ritardo max (min)', 10], ['oraDopo', 'Giorno dopo: carico entro le ore', 1], ['risparmio', 'Risparmio min (%)', 5], ['chiusura', 'Programma del giorno dopo chiuso dalle ore', 1]].map(function (x) {
             return '<label>' + x[1] + ' <input type="number" min="0" step="' + x[2] + '" data-r="' + x[0] + '" value="' + R[x[0]] + '"></label>'; }).join('') + '</div>' + pannelloRegole();
     if (!u.ordini) h += '<p style="padding:20px">Nessun viaggio salvato: fai prima <b>Esegui Scansione</b> dal gestionale.</p>';
     else {
@@ -555,5 +562,5 @@ condividiRegole();
 // A mezzogiorno (e a mezzanotte) cambia il primo giorno programmabile
 setInterval(function () { if (ultimo && primoGiorno().getTime() !== ultimo.primo.getTime()) rifai(); }, 30000);
 try { indexedDB.deleteDatabase('tcp_src'); } catch (e) {}   // archivio usato solo dalla versione precedente
-window.tcpSuggeriti = { aggiorna: aggiorna, _calcola: calcola, _trova: trova, _tappe: tappe, _ar: andataRitorno };
+window.tcpSuggeriti = { aggiorna: aggiorna, _calcola: calcola, _trova: trova, _tappe: tappe, _ar: andataRitorno, _primo: primoGiorno };
 })();
