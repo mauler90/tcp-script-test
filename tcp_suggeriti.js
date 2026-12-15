@@ -257,33 +257,38 @@ function chiediKm() {
 function note() { var e = document.getElementById('sug-note'); if (e) e.textContent = [notaKm, notaReg].filter(Boolean).join(' \u00b7 '); }
 
 // \u2500\u2500 Valutazione di una coppia \u2500\u2500
+// Motivo dell'ultimo scarto: serve a spiegare perche' un import resta senza proposte
+var scarto = '';
+function no(m) { scarto = m; return null; }
 function valuta(I, E, fatt) {
+    scarto = '';
     if (I.o.carrier !== E.o.carrier || !compat(I.o.cont, E.o.cont)) return null;
     var gg = giorniTra(I.q.giorno, E.q.giorno);
     if (gg !== 0 && gg !== 1) return null;
     if (gg === 1) { var dopo = new Date(I.q.giorno.getFullYear(), I.q.giorno.getMonth(), I.q.giorno.getDate() + 1); if (nonLavorativo(dopo)) return null;
-        if (E.q.noto && E.q.min > R.oraDopo * 60) return null; }   // giorno dopo: solo carichi del mattino, l'autista non deve restare fermo
+        if (E.q.noto && E.q.min > R.oraDopo * 60) return no('pomeriggio'); }   // giorno dopo: solo carichi del mattino, l'autista non deve restare fermo
     var ult = I.pos[I.pos.length - 1], pri = E.pos[0];
     var limite = gg ? R.kmDopo : R.kmMax;
     var aria = linea(ult, pri), k = chiave(ult, pri), reale = STRADA[k] >= 0;
     if (!reale && STRADA[k] === undefined && aria >= 1 && aria * 1.1 <= limite) daChiedere[k] = 1;
     var km = reale ? STRADA[k] : Math.round(aria * fatt);
-    if (km > limite) return null;
+    if (km > limite) return no('km');
     // Risparmio: due viaggi andata e ritorno dai porti contro porto > scarico > carico > porto.
     // I tratti tra le tappe ci sono in entrambi i casi, quindi contano solo nella percentuale.
-    var ultE = E.pos[E.pos.length - 1], i1 = andataRitorno(I.o.port, I.pos[0], fatt), i2 = andataRitorno(I.o.port, ult, fatt), e1 = andataRitorno(E.o.port, pri, fatt), e2 = andataRitorno(E.o.port, ultE, fatt), risp = null, perc = null, vero = false;
+    var ultE = E.pos[E.pos.length - 1], i1 = andataRitorno(I.o.port, I.pos[0], fatt), i2 = andataRitorno(I.o.port, ult, fatt), e1 = andataRitorno(E.o.port, pri, fatt), e2 = andataRitorno(E.o.port, ultE, fatt), risp = null, perc = null, vero = false, basso = false;
     if (i1 && i2 && e1 && e2) {
         vero = i1.vero && i2.vero && e1.vero && e2.vero;
         var due2 = (i1.km + i2.km + e1.km + e2.km) / 2 + (tratti(I.pos) + tratti(E.pos)) * fatt;
         risp = Math.round(i2.km / 2 + e1.km / 2 - km);
         perc = due2 > 0 ? Math.round(risp / due2 * 100) : 0;
-        if (perc < R.risparmio) return null;
+        // Cercando un porto preciso si vedono anche i riutilizzi poco convenienti, purche' facciano risparmiare qualcosa
+        if (perc < R.risparmio) { if (!filtro.imbarco.length || risp <= 0) return no('risparmio'); basso = true; }
     }
     var viaggio = Math.max(km, 10) / R.velocita * 60, stretta = false, orario = !I.q.noto || !E.q.noto, nota = '';
-    var lento = gg === 0 && I.lento; if (gg === 0 && I.soloDopo) return null;
+    var lento = gg === 0 && I.lento; if (gg === 0 && I.soloDopo) return no('regola');
     if (gg === 0 && I.q.noto) {
-        if (I.q.min >= 13 * 60) return null;
-        if (I.q.min > 8 * 60 && km > R.kmMattina) return null;
+        if (I.q.min >= 13 * 60) return no('orario');
+        if (I.q.min > 8 * 60 && km > R.kmMattina) return no('km');
     }
     if (gg === 0 && !orario) {
         var ore = I.ore || R.oreScarico, interni = 0; for (var i = 1; i < I.pos.length; i++) interni += linea(I.pos[i - 1], I.pos[i]) * fatt / R.velocita * 60;
@@ -291,7 +296,7 @@ function valuta(I, E, fatt) {
         var veloce = I.q.min + I.pos.length * ((I.ore || I.lento) ? ore * 60 : Math.min(MIN_SCARICO_VELOCE, ore * 60)) + interni + viaggio;
         var tardi = arrivo - E.q.min;
         if (tardi > 0) {
-            if (tardi > R.ritardo && veloce > E.q.min) return null;
+            if (tardi > R.ritardo && veloce > E.q.min) return no('orario');
             stretta = true;
             nota = 'con ' + ore + 'h di scarico arrivi alle ' + ora(arrivo) + ', ' + Math.round(tardi) + ' min dopo l\u2019orario';
             if (veloce <= E.q.min) nota += '; puntuale se scarica in ' + Math.max(MIN_SCARICO_VELOCE, Math.floor((ore * 60 * I.pos.length - tardi) / I.pos.length / 5) * 5) + ' min';
@@ -302,7 +307,7 @@ function valuta(I, E, fatt) {
         }
     }
     var stesso = !!porto(I.o.port) && porto(I.o.port) === porto(E.o.port);
-    return { I: I, E: E, gg: gg, km: km, stretta: stretta, orario: orario, nota: nota, stesso: stesso, risp: risp, perc: perc, vero: vero, reale: reale || aria < 1, lento: lento,
+    return { I: I, E: E, gg: gg, km: km, stretta: stretta, orario: orario, nota: nota, stesso: stesso, risp: risp, perc: perc, vero: vero, reale: reale || aria < 1, lento: lento, basso: basso,
              val: (risp || 0) - (stretta ? PESO_STRETTA : 0) - (orario ? PESO_ORARIO : 0) };
 }
 
@@ -382,14 +387,19 @@ function calcola() {
     var tar = tara(), E = Array.from(exp.values()), portiE = E.map(function (e) { return porto(e.o.port); }).filter(function (v, i, a) { return v && a.indexOf(v) === i; }).sort();
     if (filtro.imbarco.length) E = E.filter(function (e) { return filtro.imbarco.indexOf(porto(e.o.port)) >= 0; });
     var gruppi = Array.from(imp.values()).map(function (I) {
-        var v = E.map(function (e) { return nasc[I.h + '-' + e.h] ? null : valuta(I, e, tar.fattore); }).filter(Boolean);
-        var st = ordina(v.filter(function (p) { return p.stesso; })), al = ordina(v.filter(function (p) { return !p.stesso; })), prop = st.slice(0, 3);
+        var perche = {}, v = E.map(function (e) { if (nasc[I.h + '-' + e.h]) { if (valuta(I, e, tar.fattore)) perche.ignorata = (perche.ignorata || 0) + e.tutti.length; return null; }
+            var p = valuta(I, e, tar.fattore); if (!p && scarto) perche[scarto] = (perche[scarto] || 0) + e.tutti.length; return p; }).filter(Boolean), buone = v.filter(function (p) { return !p.basso; }), basse = v.filter(function (p) { return p.basso; });
+        var st = ordina(buone.filter(function (p) { return p.stesso; })), al = ordina(buone.filter(function (p) { return !p.stesso; })), prop = st.slice(0, 3);
         if (prop.length === 3) { if (al.length && meglio(al[0], prop[2])) prop[2] = al[0]; /* altro porto al terzo posto, se fa risparmiare di piu' */ }
         else prop = prop.concat(al.slice(0, 3 - prop.length));
+        if (prop.length < 3 && basse.length) {
+            var b = ordina(basse.filter(function (p) { return p.stesso; })).concat(ordina(basse.filter(function (p) { return !p.stesso; })));
+            b.forEach(function (p) { p.peso += 10000; }); prop = prop.concat(b.slice(0, 3 - prop.length));
+        }
         prop.forEach(function (p) {
             p.annullata = I.tutti.some(function (i) { return p.E.tutti.some(function (e) { return annullate[(i.contNr || i.id) + '|' + (e.contNr || e.id)]; }); });
         });
-        return { I: I, prop: prop, possibili: v.length };
+        return { I: I, prop: prop, possibili: v.length, perche: perche };
     }).sort(function (a, b) { return a.I.q.giorno - b.I.q.giorno || a.I.q.min - b.I.q.min || String(a.I.o.carrier).localeCompare(b.I.o.carrier); });
     var tot = combina(gruppi), usi = new Map();
     gruppi.forEach(function (g, i) { g.n = i + 1; g.prop.forEach(function (p, j) { p.sigla = g.n + 'ABC'.charAt(j); if (!usi.has(p.E)) usi.set(p.E, []); usi.get(p.E).push(p); }); });
@@ -434,6 +444,7 @@ function carta(p) {
     h += '<div><b>' + (p.km < 5 ? 'stessa zona' : (p.reale ? '' : '~') + p.km + ' km') + '</b> tra scarico e carico' + (p.risp === null ? '' : ' \u00b7 <span title="Rispetto a due viaggi separati di andata e ritorno dai porti' + (p.vero ? ', con i km del tariffario' : ', con km in parte stimati') + '"><b>risparmio ~' + p.risp + ' km</b> (' + p.perc + '%)</span>') + '</div><div>';
     if (p.scelti) h += bag('ok', '\u2605 consigliata' + (p.scelti > 1 ? ' \u00d7' + p.scelti : ''), 'Fa parte della combinazione con pi\u00f9 riutilizzi e pi\u00f9 km risparmiati');
     h += p.stesso ? bag('ok', 'stesso porto') : bag('al', 'altro porto');
+    if (p.basso) h += bag('wr', 'risparmio basso', 'Sotto il ' + R.risparmio + '%: lo vedi perch\u00e9 hai scelto il porto di imbarco');
     if (p.lento) h += bag('rd', 'in giornata: rischio ritardo', 'L\u2019import ha lo scarico lento: di solito il ricarico va al giorno dopo');
     if (p.stretta) h += bag('wr', 'stretta', p.nota); if (p.orario) h += bag('wr', 'orario da confermare');
     if (p.annullata) h += bag('rd', 'gi\u00e0 annullata in passato'); h += avvisi(p.E) + '</div>';
@@ -496,6 +507,12 @@ function aggiungiRegola() {
     bozza = Object.assign({}, VUOTA); inModifica = null; regoleAperte = true; aggiorna(); stato(testo); condividiRegole();
 }
 
+var MOTIVI = { km: 'troppo lontani', risparmio: 'non convenienti', pomeriggio: 'al pomeriggio del giorno dopo', orario: 'orario incompatibile', regola: 'esclusi da regola extra', ignorata: 'ignorati da te' };
+function spiega(g) {
+    var dove = filtro.imbarco.length ? ' con imbarco ' + filtro.imbarco.join(', ') : '', l = Object.keys(MOTIVI).filter(function (k) { return g.perche[k]; });
+    if (!l.length) return 'Nessun export ' + g.I.o.carrier + ' adatto al ' + g.I.o.cont + dove + ' nei giorni utili';
+    return 'Nessun ricarico possibile' + dove + '. Export scartati: ' + l.map(function (k) { return g.perche[k] + ' ' + (k === 'risparmio' && filtro.imbarco.length ? 'senza alcun risparmio di km' : MOTIVI[k]); }).join(', ');
+}
 function visibili() {
     return ultimo.gruppi.filter(function (g) { return (!filtro.carrier || g.I.o.carrier === filtro.carrier) && (!filtro.sbarco.length || filtro.sbarco.indexOf(porto(g.I.o.port)) >= 0) && (!filtro.dal || iso(g.I.q.giorno) >= filtro.dal) && (!filtro.al || iso(g.I.q.giorno) <= filtro.al) && (!filtro.conProposte || g.prop.length); });
 }
@@ -524,14 +541,14 @@ function disegna() {
             return '<label>' + x[1] + ' <input type="number" min="0" step="' + x[2] + '" data-r="' + x[0] + '" value="' + R[x[0]] + '"></label>'; }).join('') + '</div>' + pannelloRegole();
     if (!u.ordini) h += '<p style="padding:20px">Nessun viaggio salvato: fai prima <b>Esegui Scansione</b> dal gestionale.</p>';
     else {
-        h += '<p style="margin-bottom:4px"><b>' + u.tot + ' riutilizzi possibili insieme</b>, circa ' + u.gruppi.reduce(function (t, g) { return t + g.prop.reduce(function (a, p) { return a + (p.scelti || 0) * (p.risp || 0); }, 0); }, 0).toLocaleString('it-IT') + ' km risparmiati, su ' + u.nImp + ' import e ' + u.nExp + ' export liberi' + (filtro.imbarco.length ? ' con imbarco ' + esc(filtro.imbarco.join(', ')) : '') + '. Import mostrati: ' + visibili().length + ' su ' + u.gruppi.length + '. Il bordo verde indica la combinazione migliore. Ricarichi a partire da <b>' + gma(u.primo) + '</b>.</p>';
+        h += '<p style="margin-bottom:4px"><b>' + u.tot + ' riutilizzi possibili insieme</b>, circa ' + u.gruppi.reduce(function (t, g) { return t + g.prop.reduce(function (a, p) { return a + (p.scelti || 0) * (p.risp || 0); }, 0); }, 0).toLocaleString('it-IT') + ' km risparmiati, su ' + u.nImp + ' import e ' + u.nExp + ' export liberi' + (filtro.imbarco.length ? ' con imbarco ' + esc(filtro.imbarco.join(', ')) : '') + '. Import mostrati: ' + visibili().length + ' su ' + u.gruppi.length + (filtro.conProposte && u.gruppi.some(function (g) { return !g.prop.length; }) ? ' (' + u.gruppi.filter(function (g) { return !g.prop.length; }).length + ' senza ricarichi possibili: togli la spunta per vederli con il motivo)' : '') + '. Il bordo verde indica la combinazione migliore. Ricarichi a partire da <b>' + gma(u.primo) + '</b>.</p>';
         var v = visibili(), gPrec = '';
         if (!v.length) h += '<p style="padding:16px 0">Nessun import da mostrare con questi filtri.</p>';
         v.forEach(function (g) {
             var d = gma(g.I.q.giorno), o = g.I.o; if (d !== gPrec) { h += '<h3>Scarichi di ' + d + '</h3>'; gPrec = d; }
             h += '<div class="g"><div class="i"><span class="n">' + g.n + '</span> <b>' + esc(luoghi(g.I)) + '</b>' + molt(g.I) + ' <span class="po">sbarco ' + esc(porto(o.port) || '?') + '</span>' + (dittaHtml(g.I) || '<br>') + '<span class="dt">' + gma(g.I.q.giorno) + ' \u00b7 ' + orario(g.I.q) + '</span><br><b>' + esc(o.carrier) + '</b> ' + esc(o.cont) + '<br>' + avvisi(g.I) + (g.I.soloDopo ? bag('rd', 'solo giorno dopo', 'Regola extra') : g.I.lento ? bag('rd', 'scarico lento', 'Regola extra') : '') + (g.I.ore ? bag('rd', g.I.ore + 'h di scarico', 'Regola extra') : '')
                 + (elenco('i' + g.n, g.I) || '<div class="s">' + esc(rif(g.I, 'contNr') || rif(g.I, 'reqBranch')) + '</div>')
-                + '<button class="lk" data-reg="' + g.n + '">+ regola extra</button></div><div class="pp">' + (g.prop.length ? g.prop.map(carta).join('') : '<span class="s">Nessuna proposta con queste regole</span>') + '</div></div>';
+                + '<button class="lk" data-reg="' + g.n + '">+ regola extra</button></div><div class="pp">' + (g.prop.length ? g.prop.map(carta).join('') : '<span class="s">' + esc(spiega(g)) + '</span>') + '</div></div>';
         });
     }
     h += pannelloIgnorate();
@@ -547,7 +564,7 @@ function testo() {
         'import ' + u.nImp + ' export ' + u.nExp + ' insieme ' + u.tot + ' esclusi ' + JSON.stringify(u.sc), ''];
     visibili().forEach(function (g) {
         r.push(g.n + ') ' + luoghi(g.I) + (g.I.tutti.length > 1 ? ' x' + g.I.tutti.length : '') + ' | ' + gma(g.I.q.giorno) + ' ' + orario(g.I.q) + ' | ' + g.I.o.carrier + ' ' + g.I.o.cont + ' | ' + porto(g.I.o.port));
-        g.prop.forEach(function (p) { r.push('   ' + p.sigla + (p.scelti ? '*' : ' ') + ' ' + luoghi(p.E) + ' | ' + gma(p.E.q.giorno) + ' ' + orario(p.E.q) + ' | ' + p.E.o.cont + ' | ' + porto(p.E.o.port) + ' | ' + (p.reale ? '' : '~') + p.km + ' km' + (p.risp === null ? '' : ' | risp ' + p.risp + ' km ' + p.perc + '%' + (p.vero ? '' : ' stim')) + (p.lento ? ' | lento' : '') + (p.stretta ? ' | stretta' : '')); });
+        g.prop.forEach(function (p) { r.push('   ' + p.sigla + (p.scelti ? '*' : ' ') + ' ' + luoghi(p.E) + ' | ' + gma(p.E.q.giorno) + ' ' + orario(p.E.q) + ' | ' + p.E.o.cont + ' | ' + porto(p.E.o.port) + ' | ' + (p.reale ? '' : '~') + p.km + ' km' + (p.risp === null ? '' : ' | risp ' + p.risp + ' km ' + p.perc + '%' + (p.vero ? '' : ' stim')) + (p.basso ? ' | basso' : '') + (p.lento ? ' | lento' : '') + (p.stretta ? ' | stretta' : '')); });
     });
     if (u.ignote.length) { r.push('', 'NON RICONOSCIUTE'); u.ignote.forEach(function (o) { r.push('   ' + o.address); }); }
     return r.join('\n');
