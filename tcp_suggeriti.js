@@ -11,7 +11,7 @@ var CAP="AG:92010,2543,7326;92011,2441,7393;92012,2519,7434;92013,2604,6969;9201
 
 
 // Regole modificabili dalla scheda (valgono finche' la finestra resta aperta)
-var R = { kmMax: 300, kmMattina: 200, oreScarico: 2, velocita: 80, ritardo: 60, oraDopo: 12, risparmio: 20 };
+var R = { kmMax: 300, kmMattina: 200, oreScarico: 2, velocita: 80, ritardo: 60, oraDopo: 12, risparmio: 20, chiusura: 12 };
 var MIN_SCARICO_VELOCE = 30;   // minuti: lo scarico piu' rapido previsto
 var KM_VICINO_ALTRO = 100;     // altro porto: entro questi km gli si riserva il terzo posto
 var PESO_STRETTA = 50;         // una proposta stretta "vale" 50 km in piu'
@@ -51,6 +51,12 @@ function nonLavorativo(d) {
     if (d.getDay() === 0 || d.getDay() === 6) return true;
     if (FESTE.indexOf(d.getDate() + '-' + (d.getMonth() + 1)) >= 0) return true;
     return d.getTime() === pasquetta(d.getFullYear()).getTime();
+}
+
+// Primo giorno di ricarico ancora programmabile: domani, oppure dopodomani se il programma di domani e' chiuso
+function primoGiorno() {
+    var n = new Date(), chiuso = n.getHours() * 60 + n.getMinutes() >= R.chiusura * 60;
+    return new Date(n.getFullYear(), n.getMonth(), n.getDate() + (chiuso ? 2 : 1));
 }
 
 // \u2500\u2500 Localita' \u2500\u2500
@@ -156,7 +162,7 @@ var BASE = ((document.currentScript && document.currentScript.src) || '').split(
 function caricaKm() {
     var sc = document.createElement('script');
     sc.src = BASE + 'tcp_km.js?v=' + new Date().toISOString().slice(0, 10);   // al massimo uno scaricamento al giorno
-    sc.onload = function () { try { KM = preparaKm(window.TCP_KM); window.TCP_KM = null; } catch (e) { console.error('[Suggeriti] km', e); } if (ultimo) { var sc0 = scelte; aggiorna(); scelte = sc0; disegna(); } };
+    sc.onload = function () { try { KM = preparaKm(window.TCP_KM); window.TCP_KM = null; } catch (e) { console.error('[Suggeriti] km', e); } if (ultimo) rifai(); };
     sc.onerror = function () { stato('tcp_km.js non trovato: uso km stimati'); };
     document.head.appendChild(sc);
 }
@@ -177,7 +183,7 @@ var VUOTA = { ditta: '', loc: '', azione: 'preferisci', ore: 4 };
 var bozza = Object.assign({}, VUOTA), inModifica = null, regoleAperte = false;
 function parti(t) { return String(t || '').split(',').map(norm).filter(Boolean); }
 function regole() {
-    return leggi('tcp_sug_regole').filter(function (x) { return x && AZIONI[x.azione]; }).map(function (x) {
+    return leggi('tcp_sug_regole').filter(function (x) { return x && !x.rimossa && AZIONI[x.azione]; }).map(function (x) {
         if (x.testo && !x.ditta && !x.loc) {   // formato della prima versione: un solo campo di testo
             var p = x.testo.split(',').map(function (y) { return y.trim(); }).filter(Boolean), l = p.length > 1 && perNome[norm(p[p.length - 1])] ? p.pop() : '';
             return { id: 'v' + norm(x.testo + x.azione).replace(/ /g, ''), ditta: p.join(', '), loc: l, azione: x.azione, ore: x.ore };
@@ -185,7 +191,20 @@ function regole() {
         return x;
     }).filter(function (x) { return x.ditta || x.loc; });
 }
-function salvaRegole(l) { localStorage.setItem('tcp_sug_regole', JSON.stringify(l)); }
+// Le regole rimosse restano segnate, cosi' spariscono anche dall'altra postazione
+function rimosse() { return leggi('tcp_sug_regole').filter(function (x) { return x && x.rimossa && x.id; }); }
+function salvaRegole(attive, tolte) { localStorage.setItem('tcp_sug_regole', JSON.stringify(attive.concat(tolte || rimosse()))); }
+function condividiRegole() {
+    var inviate = JSON.stringify(localStorage.getItem('tcp_sug_regole'));
+    nuvola('sug-regole', { regole: regole().concat(rimosse()) }).then(function (d) {
+        notaReg = '';
+        if (JSON.stringify(localStorage.getItem('tcp_sug_regole')) !== inviate) { condividiRegole(); return; }   // modificate nel frattempo
+        var prima = JSON.stringify(regole().map(impronta).sort());
+        salvaRegole(d.regole.filter(function (x) { return !x.rimossa; }), d.regole.filter(function (x) { return x.rimossa; }));
+        if (JSON.stringify(regole().map(impronta).sort()) !== prima) rifai(); else note();
+    }).catch(function (e) { notaReg = 'regole solo su questo computer: ' + e.message; note(); });
+}
+function impronta(x) { return [x.id, x.ditta, x.loc, x.azione, x.ore || ''].join('|'); }
 function vale(x, o) {
     var t = String(o.traffic || '').toLowerCase(); if ((x.azione === 'maiE') !== (t === 'export')) return false;
     var d = norm([o.place, o.address, o.branch].join(' ')), l = norm(o.address);
@@ -195,6 +214,28 @@ function regolePer(o, l) { return l.filter(function (x) { return vale(x, o); });
 
 function tratti(p) { var s = 0; for (var i = 1; i < p.length; i++) s += linea(p[i - 1], p[i]); return s; }
 
+// \u2500\u2500 Collegamento a Cloudflare (stesso indirizzo e stessa chiave della bacheca) \u2500\u2500
+var STRADA = {}, daChiedere = {}, turno = 0, notaKm = '', notaReg = '';
+function chiave(a, b) { return a.lat.toFixed(3) + ',' + a.lon.toFixed(3) + '|' + b.lat.toFixed(3) + ',' + b.lon.toFixed(3); }
+function nuvola(percorso, corpo) {
+    var url = (localStorage.getItem('tcp_bacheca_url') || '').replace(/\/+$/, ''), key = localStorage.getItem('tcp_bacheca_key') || '';
+    if (!url || !key) return Promise.reject(new Error('collegamento alla bacheca non configurato'));
+    return fetch(url + '/api/' + percorso, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key }, body: JSON.stringify(corpo) })
+        .then(function (r) { return r.json().catch(function () { throw new Error(r.status === 404 || r.status === 405 ? 'funzione ' + percorso + ' non ancora pubblicata' : 'errore ' + r.status); }).then(function (d) { if (!r.ok) throw new Error(d.error || 'errore ' + r.status); return d; }); },
+              function () { throw new Error('Cloudflare non raggiungibile o funzione ' + percorso + ' non pubblicata'); });
+}
+// Chiede i km stradali che mancano, poi ricalcola una volta sola
+function chiediKm() {
+    var l = Object.keys(daChiedere).slice(0, 5000); if (!l.length) return;
+    var io = ++turno; notaKm = 'leggo i km stradali\u2026'; note();
+    nuvola('sug-km', { coppie: l }).then(function (d) {
+        var n = 0; Object.keys(d.km || {}).forEach(function (k) { STRADA[k] = d.km[k]; n++; });
+        if (io !== turno) return;
+        notaKm = d.avviso || ''; if (n) rifai(); else note();
+    }).catch(function (e) { if (io === turno) { notaKm = 'km scarico\u2013carico stimati: ' + e.message; note(); } });
+}
+function note() { var e = document.getElementById('sug-note'); if (e) e.textContent = [notaKm, notaReg].filter(Boolean).join(' \u00b7 '); }
+
 // \u2500\u2500 Valutazione di una coppia \u2500\u2500
 function valuta(I, E, fatt) {
     if (I.o.carrier !== E.o.carrier || !compat(I.o.cont, E.o.cont)) return null;
@@ -203,7 +244,9 @@ function valuta(I, E, fatt) {
     if (gg === 1) { var dopo = new Date(I.q.giorno.getFullYear(), I.q.giorno.getMonth(), I.q.giorno.getDate() + 1); if (nonLavorativo(dopo)) return null;
         if (E.q.noto && E.q.min > R.oraDopo * 60) return null; }   // giorno dopo: solo carichi del mattino, l'autista non deve restare fermo
     var ult = I.pos[I.pos.length - 1], pri = E.pos[0];
-    var km = Math.round(linea(ult, pri) * fatt);
+    var aria = linea(ult, pri), k = chiave(ult, pri), reale = STRADA[k] >= 0;
+    if (!reale && STRADA[k] === undefined && aria >= 1 && aria * 1.1 <= R.kmMax) daChiedere[k] = 1;
+    var km = reale ? STRADA[k] : Math.round(aria * fatt);
     if (km > R.kmMax) return null;
     // Risparmio: due viaggi andata e ritorno dai porti contro porto > scarico > carico > porto.
     // I tratti tra le tappe ci sono in entrambi i casi, quindi contano solo nella percentuale.
@@ -211,7 +254,7 @@ function valuta(I, E, fatt) {
     if (i1 && i2 && e1 && e2) {
         vero = i1.vero && i2.vero && e1.vero && e2.vero;
         var due2 = (i1.km + i2.km + e1.km + e2.km) / 2 + (tratti(I.pos) + tratti(E.pos)) * fatt;
-        risp = Math.round(i2.km / 2 + e1.km / 2 - linea(ult, pri) * fatt);
+        risp = Math.round(i2.km / 2 + e1.km / 2 - km);
         perc = due2 > 0 ? Math.round(risp / due2 * 100) : 0;
         if (perc < R.risparmio) return null;
     }
@@ -234,7 +277,7 @@ function valuta(I, E, fatt) {
         } else nota = 'arrivo previsto alle ' + ora(arrivo);
     }
     var stesso = !!porto(I.o.port) && porto(I.o.port) === porto(E.o.port);
-    return { I: I, E: E, gg: gg, km: km, stretta: stretta, orario: orario, nota: nota, stesso: stesso, risp: risp, perc: perc, vero: vero, lento: lento,
+    return { I: I, E: E, gg: gg, km: km, stretta: stretta, orario: orario, nota: nota, stesso: stesso, risp: risp, perc: perc, vero: vero, reale: reale || aria < 1, lento: lento,
              peso: km + (stretta ? PESO_STRETTA : 0) + (orario ? PESO_ORARIO : 0) + (lento ? 500 : 0) + gg * 0.5 };
 }
 
@@ -267,7 +310,7 @@ function combina(gruppi) {
 
 // \u2500\u2500 Calcolo completo \u2500\u2500
 function calcola() {
-    var adesso = new Date(), oggi = new Date(adesso.getFullYear(), adesso.getMonth(), adesso.getDate()), minOra = adesso.getHours() * 60 + adesso.getMinutes();
+    var adesso = new Date(), primo = primoGiorno();
     var ordini = leggi('tcp_mon_orders'), abb = {}, annullate = {};
     leggi('tcp_mon_pairs').forEach(function (p) { if (p.imp) abb[sid(p.imp)] = 1; if (p.exp) abb[sid(p.exp)] = 1; });
     leggi('tcp_removed_pairs').forEach(function (r) { annullate[r.key || r] = 1; });
@@ -278,8 +321,8 @@ function calcola() {
         if (o.missing) { sc.spariti++; return; }
         if (String(o.reqTruck || '').trim()) { sc.rt++; return; }
         var q = quando(o.delivery); if (!q) { sc.senzaData++; return; }
-        var gg = giorniTra(oggi, q.giorno);
-        if (t === 'import' ? gg < -1 : (gg < 0 || (gg === 0 && q.noto && q.min <= minOra))) { sc.passati++; return; }
+        var gg = giorniTra(primo, q.giorno);   // lo scarico puo' essere al massimo il giorno prima del primo ricarico
+        if (gg < (t === 'import' ? -1 : 0)) { sc.passati++; return; }
         var st = tappe(o.address), pos = st.map(trova);
         if (!st.length || pos.some(function (x) { return !x; })) { ignote.push(o); return; }
         var mie = regolePer(o, reg), ha = function (a) { return mie.some(function (x) { return x.azione === a; }); };
@@ -305,7 +348,7 @@ function calcola() {
     gruppi.forEach(function (g, i) { g.n = i + 1; g.prop.forEach(function (p, j) { p.sigla = g.n + 'ABC'.charAt(j); if (!usi.has(p.E)) usi.set(p.E, []); usi.get(p.E).push(p); }); });
     gruppi.forEach(function (g) { g.prop.forEach(function (p) { p.rivali = usi.get(p.E).filter(function (x) { return x !== p; }); }); });
     return { gruppi: gruppi, tar: tar, sc: sc, ignote: ignote, tot: tot, portiE: portiE, nExp: E.reduce(function (s, e) { return s + e.tutti.length; }, 0),
-             nImp: gruppi.reduce(function (s, g) { return s + g.I.tutti.length; }, 0), ordini: ordini.length, alle: adesso };
+             nImp: gruppi.reduce(function (s, g) { return s + g.I.tutti.length; }, 0), ordini: ordini.length, alle: adesso, primo: primo };
 }
 
 // \u2500\u2500 Disegno \u2500\u2500
@@ -341,7 +384,7 @@ function elenco(chiave, x) {
 function carta(p) {
     var h = '<div class="p' + (p.scelti ? ' st' : '') + '"><div><span class="n">' + p.sigla + '</span> <b>' + esc(luoghi(p.E)) + '</b>' + molt(p.E) + ' <span class="po">imbarco ' + esc(porto(p.E.o.port) || '?') + '</span></div>' + dittaHtml(p.E);
     h += '<div><span class="dt">' + gma(p.E.q.giorno) + ' \u00b7 ' + orario(p.E.q) + '</span> <span class="s">(' + (p.gg ? 'giorno dopo' : 'stesso giorno') + ')</span> \u00b7 ' + esc(p.E.o.cont) + '</div>';
-    h += '<div><b>' + (p.km < 5 ? 'stessa zona' : '~' + p.km + ' km') + '</b> tra scarico e carico' + (p.risp === null ? '' : ' \u00b7 <span title="Rispetto a due viaggi separati di andata e ritorno dai porti' + (p.vero ? ', con i km del tariffario' : ', con km in parte stimati') + '">risparmio ~' + p.risp + ' km (' + p.perc + '%)</span>') + '</div><div>';
+    h += '<div><b>' + (p.km < 5 ? 'stessa zona' : (p.reale ? '' : '~') + p.km + ' km') + '</b> tra scarico e carico' + (p.risp === null ? '' : ' \u00b7 <span title="Rispetto a due viaggi separati di andata e ritorno dai porti' + (p.vero ? ', con i km del tariffario' : ', con km in parte stimati') + '">risparmio ~' + p.risp + ' km (' + p.perc + '%)</span>') + '</div><div>';
     if (p.scelti) h += bag('ok', '\u2605 consigliata' + (p.scelti > 1 ? ' \u00d7' + p.scelti : ''), 'Fa parte della combinazione con pi\u00f9 riutilizzi e meno km');
     h += p.stesso ? bag('ok', 'stesso porto') : bag('al', 'altro porto');
     if (p.lento) h += bag('rd', 'scarico lento', 'Regola extra: di solito il ricarico va al giorno dopo');
@@ -358,6 +401,7 @@ function vai(sigla) {
     var p = null, g = ultimo.gruppi.find(function (x) { p = x.prop.find(function (y) { return y.sigla === sigla; }); return p; }); if (!p) return;
     var I = scelto('i' + g.n, g.I), E = scelto(sigla, p.E), abb = {};
     leggi('tcp_mon_pairs').forEach(function (x) { if (x.imp) abb[sid(x.imp)] = 1; if (x.exp) abb[sid(x.exp)] = 1; });
+    if (p.E.q.giorno < primoGiorno()) { aggiorna(); stato('Il programma di quel giorno \u00e8 chiuso: suggerimenti ricalcolati'); return; }
     if (abb[sid(I)] || abb[sid(E)]) { stato('Uno dei due viaggi \u00e8 gi\u00e0 stato abbinato: ricalcola i suggerimenti'); return; }
     var ci = document.getElementById('chk-' + sid(I)), ce = document.getElementById('chk-' + sid(E));
     if (!ci || !ce) { stato('Viaggio non presente in Nuovi Viaggi: rifai Esegui Scansione'); return; }
@@ -402,7 +446,7 @@ function aggiungiRegola() {
     var i = l.findIndex(function (x) { return x.id === n.id; }), testo = i >= 0 ? 'Regola modificata' : 'Regola aggiunta';
     if (i >= 0) l[i] = n; else l.push(n);
     try { salvaRegole(l); } catch (e) { stato('Regola non salvata: spazio del browser esaurito'); return; }
-    bozza = Object.assign({}, VUOTA); inModifica = null; regoleAperte = true; aggiorna(); stato(testo);
+    bozza = Object.assign({}, VUOTA); inModifica = null; regoleAperte = true; aggiorna(); stato(testo); condividiRegole();
 }
 
 function visibili() {
@@ -424,16 +468,16 @@ function unici(f) { return ultimo.gruppi.map(f).filter(function (v, i, a) { retu
 function disegna() {
     var c = document.getElementById('suggeriti-content'), u = ultimo, t = u.tar; if (!c) return;
     var h = '<style>' + CSS + '</style><div id="tcp-sug"><div class="bar"><b>Suggeriti</b><span class="s">calcolato alle ' + due(u.alle.getHours()) + ':' + due(u.alle.getMinutes()) + ' sui viaggi dell\u2019ultima scansione</span>'
-        + '<button data-a="ric" style="background:#27ae60">\u21bb Ricalcola suggerimenti</button><button data-a="copia">Copia risultato</button><span class="s">' + (KM ? 'km dai porti: ' + esc(KM.fonte) : 'km dai porti: stimati') + '</span><span id="sug-stato" role="status"></span></div><div class="bar">'
+        + '<button data-a="ric" style="background:#27ae60">\u21bb Ricalcola suggerimenti</button><button data-a="copia">Copia risultato</button><span class="s">' + (KM ? 'km dai porti: ' + esc(KM.fonte) : 'km dai porti: stimati') + '</span><span id="sug-stato" role="status"></span><span id="sug-note" class="s" role="status">' + esc([notaKm, notaReg].filter(Boolean).join(' \u00b7 ')) + '</span></div><div class="bar">'
         + '<label>Compagnia <select data-f="carrier">' + opz(filtro.carrier, unici(function (g) { return g.I.o.carrier; }), 'tutte') + '</select></label>'
         + gettoni('Sbarco', 'sbarco', unici(function (g) { return porto(g.I.o.port); })) + gettoni('Imbarco', 'imbarco', u.portiE.slice())
         + '<label>Scarichi dal <select data-f="dal">' + opzDate(filtro.dal, 'primo') + '</select></label><label>al <select data-f="al">' + opzDate(filtro.al, 'ultimo') + '</select></label>'
         + '<label><input type="checkbox" data-f="conProposte"' + (filtro.conProposte ? ' checked' : '') + '> solo import con proposte</label><button class="ch" data-a="azz">Azzera filtri</button></div><div class="bar"><b style="font-size:11px">Regole</b>'
-        + [['kmMax', 'Km max', 10], ['kmMattina', 'Km max se scarica dopo le 8', 10], ['oreScarico', 'Ore di scarico', 0.5], ['velocita', 'Km/h', 5], ['ritardo', 'Ritardo max (min)', 10], ['oraDopo', 'Giorno dopo: carico entro le ore', 1], ['risparmio', 'Risparmio min (%)', 5]].map(function (x) {
+        + [['kmMax', 'Km max', 10], ['kmMattina', 'Km max se scarica dopo le 8', 10], ['oreScarico', 'Ore di scarico', 0.5], ['velocita', 'Km/h', 5], ['ritardo', 'Ritardo max (min)', 10], ['oraDopo', 'Giorno dopo: carico entro le ore', 1], ['risparmio', 'Risparmio min (%)', 5], ['chiusura', 'Programma di domani chiuso dalle ore', 1]].map(function (x) {
             return '<label>' + x[1] + ' <input type="number" min="0" step="' + x[2] + '" data-r="' + x[0] + '" value="' + R[x[0]] + '"></label>'; }).join('') + '</div>' + pannelloRegole();
     if (!u.ordini) h += '<p style="padding:20px">Nessun viaggio salvato: fai prima <b>Esegui Scansione</b> dal gestionale.</p>';
     else {
-        h += '<p style="margin-bottom:4px"><b>' + u.tot + ' riutilizzi possibili insieme</b> su ' + u.nImp + ' import e ' + u.nExp + ' export liberi' + (filtro.imbarco.length ? ' con imbarco ' + esc(filtro.imbarco.join(', ')) : '') + '. Import mostrati: ' + visibili().length + ' su ' + u.gruppi.length + '. Il bordo verde indica la combinazione migliore.</p>';
+        h += '<p style="margin-bottom:4px"><b>' + u.tot + ' riutilizzi possibili insieme</b> su ' + u.nImp + ' import e ' + u.nExp + ' export liberi' + (filtro.imbarco.length ? ' con imbarco ' + esc(filtro.imbarco.join(', ')) : '') + '. Import mostrati: ' + visibili().length + ' su ' + u.gruppi.length + '. Il bordo verde indica la combinazione migliore. Ricarichi a partire da <b>' + gma(u.primo) + '</b>.</p>';
         var v = visibili(), gPrec = '';
         if (!v.length) h += '<p style="padding:16px 0">Nessun import da mostrare con questi filtri.</p>';
         v.forEach(function (g) {
@@ -443,8 +487,8 @@ function disegna() {
                 + '<button class="lk" data-reg="' + g.n + '">+ regola extra</button></div><div class="pp">' + (g.prop.length ? g.prop.map(carta).join('') : '<span class="s">Nessuna proposta con queste regole</span>') + '</div></div>';
         });
     }
-    h += '<details><summary>Da dove vengono i km</summary>Porto\u2013localit\u00e0: ' + (KM ? 'tariffario caricato, stima solo se la localit\u00e0 manca' : 'stima') + '. Scarico\u2013carico: stima, linea d\u2019aria \u00d7 ' + t.fattore.toFixed(2).replace('.', ',') + (t.usata ? ', ricavato da ' + t.n + ' tue Tratte. Errore tipico sul giro completo \u00b1' + Math.round(t.errTipico * 100) + '%, nel 90% dei casi entro \u00b1' + Math.round(t.err90 * 100) + '%.' : ' (valore standard: ' + (t.n < 10 ? 'solo ' + t.n + ' Tratte confrontabili' : 'dalle Tratte risulta ' + t.trovato.toFixed(2).replace('.', ',') + ', valore anomalo') + ').') + '</details>';
-    h += '<details><summary>Viaggi non considerati</summary>Gi\u00e0 abbinati: ' + u.sc.abbinati + ' \u00b7 Requested Trucking: ' + u.sc.rt + ' \u00b7 spariti dal gestionale: ' + u.sc.spariti + ' \u00b7 data passata: ' + u.sc.passati + ' \u00b7 senza data: ' + u.sc.senzaData + ' \u00b7 esclusi da regole extra: ' + u.sc.regole + '</details>';
+    h += '<details><summary>Da dove vengono i km</summary>Porto\u2013localit\u00e0: ' + (KM ? 'tariffario caricato, stima solo se la localit\u00e0 manca' : 'stima') + '. Scarico\u2013carico: km stradali per mezzi pesanti (openrouteservice, dati OpenStreetMap); con il segno ~ sono stimati: linea d\u2019aria \u00d7 ' + t.fattore.toFixed(2).replace('.', ',') + (t.usata ? ', ricavato da ' + t.n + ' tue Tratte. Errore tipico sul giro completo \u00b1' + Math.round(t.errTipico * 100) + '%, nel 90% dei casi entro \u00b1' + Math.round(t.err90 * 100) + '%.' : ' (valore standard: ' + (t.n < 10 ? 'solo ' + t.n + ' Tratte confrontabili' : 'dalle Tratte risulta ' + t.trovato.toFixed(2).replace('.', ',') + ', valore anomalo') + ').') + '</details>';
+    h += '<details><summary>Viaggi non considerati</summary>Gi\u00e0 abbinati: ' + u.sc.abbinati + ' \u00b7 Requested Trucking: ' + u.sc.rt + ' \u00b7 spariti dal gestionale: ' + u.sc.spariti + ' \u00b7 programma gi\u00e0 chiuso o data passata: ' + u.sc.passati + ' \u00b7 senza data: ' + u.sc.senzaData + ' \u00b7 esclusi da regole extra: ' + u.sc.regole + '</details>';
     if (u.ignote.length) h += '<details open><summary>Localit\u00e0 estere o non riconosciute: ' + u.ignote.length + '</summary>' + u.ignote.map(function (o) { return esc(o.traffic + ' \u00b7 ' + o.carrier + ' \u00b7 ' + o.delivery + ' \u00b7 ' + o.address); }).join('<br>') + '</details>';
     c.innerHTML = h + '</div>';
 }
@@ -455,7 +499,7 @@ function testo() {
         'import ' + u.nImp + ' export ' + u.nExp + ' insieme ' + u.tot + ' esclusi ' + JSON.stringify(u.sc), ''];
     visibili().forEach(function (g) {
         r.push(g.n + ') ' + luoghi(g.I) + (g.I.tutti.length > 1 ? ' x' + g.I.tutti.length : '') + ' | ' + gma(g.I.q.giorno) + ' ' + orario(g.I.q) + ' | ' + g.I.o.carrier + ' ' + g.I.o.cont + ' | ' + porto(g.I.o.port));
-        g.prop.forEach(function (p) { r.push('   ' + p.sigla + (p.scelti ? '*' : ' ') + ' ' + luoghi(p.E) + ' | ' + gma(p.E.q.giorno) + ' ' + orario(p.E.q) + ' | ' + p.E.o.cont + ' | ' + porto(p.E.o.port) + ' | ~' + p.km + ' km' + (p.risp === null ? '' : ' | risp ' + p.risp + ' km ' + p.perc + '%' + (p.vero ? '' : ' stim')) + (p.lento ? ' | lento' : '') + (p.stretta ? ' | stretta' : '')); });
+        g.prop.forEach(function (p) { r.push('   ' + p.sigla + (p.scelti ? '*' : ' ') + ' ' + luoghi(p.E) + ' | ' + gma(p.E.q.giorno) + ' ' + orario(p.E.q) + ' | ' + p.E.o.cont + ' | ' + porto(p.E.o.port) + ' | ' + (p.reale ? '' : '~') + p.km + ' km' + (p.risp === null ? '' : ' | risp ' + p.risp + ' km ' + p.perc + '%' + (p.vero ? '' : ' stim')) + (p.lento ? ' | lento' : '') + (p.stretta ? ' | stretta' : '')); });
     });
     if (u.ignote.length) { r.push('', 'NON RICONOSCIUTE'); u.ignote.forEach(function (o) { r.push('   ' + o.address); }); }
     return r.join('\n');
@@ -465,14 +509,21 @@ function copia(b) {
     var ok = false; try { ok = document.execCommand('copy'); } catch (e) {} ta.remove();
     b.textContent = ok ? 'Copiato' : 'Copia non riuscita'; setTimeout(function () { b.textContent = 'Copia risultato'; }, 2000);
 }
+// Ricalcolo arrivato da solo (km o regole nuove): non cancella quello che si sta scrivendo nel modulo
+function rifai() {
+    ['ditta:sug-rd', 'loc:sug-rl', 'azione:sug-ra', 'ore:sug-rh'].forEach(function (x) { var p = x.split(':'), e = document.getElementById(p[1]); if (e) bozza[p[0]] = e.value; });
+    var att = document.activeElement && document.activeElement.id, sel = document.querySelector('#t-suggeriti'), y = sel ? sel.scrollTop : 0;
+    try { ultimo = calcola(); scelte = {}; disegna(); } catch (e) { console.error('[Suggeriti]', e); return; }
+    if (sel) sel.scrollTop = y; if (att && /^sug-r/.test(att) && document.getElementById(att)) document.getElementById(att).focus();
+}
 function aggiorna() {
-    try { scelte = {}; ultimo = calcola(); disegna(); }
+    try { scelte = {}; daChiedere = {}; ultimo = calcola(); disegna(); chiediKm(); }
     catch (e) { console.error('[Suggeriti]', e); var c = document.getElementById('suggeriti-content'); if (c) c.textContent = 'Errore nel calcolo dei suggerimenti: ' + e.message; }
 }
 caricaTabelle();
 var box = document.getElementById('suggeriti-content');
 if (box) {
-    box.addEventListener('click', function (e) { var a = e.target.getAttribute && e.target.getAttribute('data-a'); if (a === 'ric') aggiorna();
+    box.addEventListener('click', function (e) { var a = e.target.getAttribute && e.target.getAttribute('data-a'); if (a === 'ric') { aggiorna(); condividiRegole(); }
         if (a === 'azz') { filtro = { carrier: '', sbarco: [], imbarco: [], dal: '', al: '', conProposte: true }; aggiorna(); }
         var campo = e.target.getAttribute && e.target.getAttribute('data-p');
         if (campo) {
@@ -483,7 +534,7 @@ if (box) {
         } if (a === 'copia') copia(e.target); if (a === 'addr') aggiungiRegola();
         var attr = function (n) { return e.target.getAttribute ? e.target.getAttribute(n) : null; };
         if (attr('data-vai')) vai(attr('data-vai'));
-        if (attr('data-del')) { salvaRegole(regole().filter(function (x) { return x.id !== attr('data-del'); })); if (inModifica === attr('data-del')) { inModifica = null; bozza = Object.assign({}, VUOTA); } regoleAperte = true; aggiorna(); stato('Regola rimossa'); }
+        if (attr('data-del')) { salvaRegole(regole().filter(function (x) { return x.id !== attr('data-del'); }), rimosse().filter(function (x) { return x.id !== attr('data-del'); }).concat({ id: attr('data-del'), rimossa: true, at: new Date().toISOString() })); if (inModifica === attr('data-del')) { inModifica = null; bozza = Object.assign({}, VUOTA); } regoleAperte = true; aggiorna(); stato('Regola rimossa'); condividiRegole(); }
         if (attr('data-mod')) { var rm = regole().find(function (x) { return x.id === attr('data-mod'); }); if (rm) apriForm(rm, rm.id); }
         if (a === 'annr') { inModifica = null; bozza = Object.assign({}, VUOTA); disegna(); }
         var da = function (x, azione) { var d = String(x.o.place || '').replace(/\s+/g, ' ').trim(), l = x.pos[azione === 'maiE' ? 0 : x.pos.length - 1]; apriForm({ ditta: d.replace(/,/g, ' '), loc: l.orig || l.nome, azione: azione }); };
@@ -500,6 +551,9 @@ if (box) {
     });
 }
 caricaKm();
+condividiRegole();
+// A mezzogiorno (e a mezzanotte) cambia il primo giorno programmabile
+setInterval(function () { if (ultimo && primoGiorno().getTime() !== ultimo.primo.getTime()) rifai(); }, 30000);
 try { indexedDB.deleteDatabase('tcp_src'); } catch (e) {}   // archivio usato solo dalla versione precedente
 window.tcpSuggeriti = { aggiorna: aggiorna, _calcola: calcola, _trova: trova, _tappe: tappe, _ar: andataRitorno };
 })();
