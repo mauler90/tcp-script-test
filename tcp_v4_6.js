@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         S.R.C - Script Riutilizzo Container
 // @namespace    http://tampermonkey.net/
-// @version      3.6
+// @version      3.7
 // @description  S.R.C - Script Riutilizzo Container per C.r.t. | (c) 2026 Vittorio Zingoni - All rights reserved
 // @match        *://*/*
 // @grant        none
@@ -1147,6 +1147,8 @@ waitForTable(function() {
 // ── Chiavi storage ──
 // Cartella da cui e' stato caricato lo script: serve per caricare tcp_suggeriti.js dallo stesso posto
 const TCP_BASE = ((document.currentScript && document.currentScript.src) || 'https://mauler90.github.io/tcp-script/tcp_v4_6.js').split('?')[0].replace(/[^\/]*$/, '');
+// Cambia a ogni avvio dello script: i file della scheda Suggeriti si riscaricano solo dopo F5 + segnalibro
+const TCP_AVVIO = Date.now();
 const SK  = 'tcp_mon_state';    // sessionStorage: stato running/settings
 const OK  = 'tcp_mon_orders';   // localStorage: ordini raccolti
 const PK  = 'tcp_mon_pairs';    // localStorage: coppie abbinate
@@ -1973,13 +1975,13 @@ function applyTTFilter(){
     if(typeof updCounter==='function')updCounter();
 }
 
-// ── SUGGERITI (file separato tcp_suggeriti.js, caricato solo quando si apre la scheda) ──
+// ── SUGGERITI (file separato tcp_suggeriti.js, caricato poco dopo l'apertura del monitor per contare le proposte nuove) ──
 function tcpApriSuggeriti(){
     if(window.tcpSuggeriti){window.tcpSuggeriti.aggiorna();return;}
     if(window._sugInCorso)return;
     window._sugInCorso=true;
     var s=document.createElement('script');
-    s.src='${TCP_BASE}tcp_suggeriti.js?v='+Date.now();
+    s.src='${TCP_BASE}tcp_suggeriti.js?v=${TCP_AVVIO}';
     s.onload=function(){window._sugInCorso=false;if(window.tcpSuggeriti)window.tcpSuggeriti.aggiorna();};
     s.onerror=function(){window._sugInCorso=false;var c=document.getElementById('suggeriti-content');if(c)c.textContent='Impossibile caricare tcp_suggeriti.js: controlla che sia stato caricato accanto allo script.';};
     document.head.appendChild(s);
@@ -4857,7 +4859,7 @@ function tcpRestoreSavedFilters(){
         if(rt){rt.checked=f.rt!==false;tcpToggleRT();}
     }catch(e){}
 }
-document.addEventListener('DOMContentLoaded',()=>{cleanExpired();rPairs();rPlanner();tcpRenderAlias();SC='created';SA=true;sortBy('created');tcpRestoreSavedFilters();setTimeout(updCounter,300);setTimeout(updCounter,800);setTimeout(function(){
+document.addEventListener('DOMContentLoaded',()=>{setTimeout(tcpApriSuggeriti,1500);cleanExpired();rPairs();rPlanner();tcpRenderAlias();SC='created';SA=true;sortBy('created');tcpRestoreSavedFilters();setTimeout(updCounter,300);setTimeout(updCounter,800);setTimeout(function(){
         tcpCheckCollegaSilent();
         var _ci=parseInt(localStorage.getItem('tcp_gist_check_interval')||'0');
         if(_ci>0)tcpStartAutoCheck(_ci);
