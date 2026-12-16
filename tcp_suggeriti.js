@@ -458,7 +458,7 @@ function migliorabili(coppie, ordini, reg, impL, expL, fatt, nasc, primo, presi)
     // Valgono i dati del riutilizzo, che possono essere stati corretti a mano; dal gestionale solo ditta, LDV, ADR e simili
     function voce(r) {
         var vivo = r && perSid[sid(r)]; if (!vivo) return null;
-        var o = Object.assign({}, vivo); CORRETTI.forEach(function (k) { if (r[k]) o[k] = r[k]; });
+        var o = Object.assign({}, vivo); CORRETTI.forEach(function (k) { if (r[k]) o[k] = r[k]; }); if (r.rif) o.rif = r.rif;
         var q = quando(o.delivery), st = tappe(o.address), pos = st.map(trova); return q && st.length && pos.every(Boolean) ? creaVoce(o, q, pos, regolePer(o, reg)) : null;
     }
     function prova(I, E) {   // regole normali oppure, se la coppia attraversa un weekend, via Arezzo
@@ -728,7 +728,12 @@ function cambiaRiutilizzo(sigla) {
     var vivi = leggi('tcp_mon_orders');
     [g.I.o, g.E.o].forEach(function (o) {
         var v = vivi.find(function (x) { return sid(x) === sid(o); }), t = document.getElementById('row-' + sid(o)); if (!v) return;
-        CORRETTI.forEach(function (k) { if (o[k]) v[k] = o[k]; });
+        if (o.rif) v.rif = o.rif;
+        CORRETTI.forEach(function (k) {
+            if (!o[k] || v[k] === o[k]) return;
+            if (window.tcpRifiuta && k !== 'contNr' && k !== 'branch') tcpRifiuta(v, k, v[k]);   // il valore corretto a mano non va riproposto come variazione
+            v[k] = o[k];
+        });
         if (!t) return;
         t.dataset.carrier = o.carrier; t.dataset.cont = o.cont; t.dataset.delivery = o.delivery; t.dataset.port = (o.port || '').toLowerCase(); t.dataset.address = o.address;
         [[4, o.cont], [6, o.delivery], [7, o.address], [8, o.port]].forEach(function (c) { if (t.cells[c[0]] && t.cells[c[0]].textContent !== c[1]) t.cells[c[0]].textContent = c[1]; });
