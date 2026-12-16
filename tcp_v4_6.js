@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         S.R.C - Script Riutilizzo Container
 // @namespace    http://tampermonkey.net/
-// @version      3.9
+// @version      3.10
 // @description  S.R.C - Script Riutilizzo Container per C.r.t. | (c) 2026 Vittorio Zingoni - All rights reserved
 // @match        *://*/*
 // @grant        none
@@ -1459,6 +1459,10 @@ function collect(intervalMin, carriers, containers) {
         var alerts = {};
         try { alerts = JSON.parse(localStorage.getItem('tcp_pair_alerts') || '{}'); } catch(e) {}
         var pairs = ls.pairs();
+        // Valori del gestionale gia' rifiutati: stanno sul riutilizzo (rif), quindi non si perdono se un viaggio manca da una ricerca
+        var uguali = function(k, a, b) { if (a === b) return true; var n = function(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }; return k === 'address' && n(a) === n(b); };
+        var rifiutato = function(ref, k, v) { return !!(ref.rif && ref.rif[k] && ref.rif[k].some(function(x) { return uguali(k, x, v); })); };
+        var rifNuovi = false;
         var fields = [
             {k:'delivery', label:'Delivery'},
             {k:'address',  label:'Indirizzo'},
@@ -1468,21 +1472,27 @@ function collect(intervalMin, carriers, containers) {
         ];
         pairs.forEach(function(p, idx) {
             var key = ((p.imp&&p.imp.contNr)||(p.imp&&p.imp.id)||'')+'|'+((p.exp&&p.exp.contNr)||(p.exp&&p.exp.id)||'');
-            var changes = [];
+            var changes = [], visti = [], dett = [];
+            var vecchi = (alerts[key] && alerts[key].dismissedList) || [];
             ['imp','exp'].forEach(function(side) {
                 var ref = p[side];
                 var live = merged.find(function(o){ return o.id === ref.id && o.traffic.toLowerCase() === (ref.traffic||'').toLowerCase(); });
                 if (!live || live.missing) return;
                 fields.forEach(function(f) {
-                    if (live[f.k] !== undefined && ref[f.k] !== undefined && live[f.k] !== ref[f.k]) {
-                        changes.push(side.toUpperCase() + ' ' + f.label + ': ' + ref[f.k] + ' -> ' + live[f.k]);
+                    if (live[f.k] !== undefined && ref[f.k] !== undefined && !uguali(f.k, live[f.k], ref[f.k])) {
+                        var testo = side.toUpperCase() + ' ' + f.label + ': ' + ref[f.k] + ' -> ' + live[f.k];
+                        changes.push(testo);
+                        // Ignorate con le versioni precedenti: passano sul riutilizzo
+                        if (vecchi.indexOf(testo) >= 0 && !rifiutato(ref, f.k, live[f.k])) { ref.rif = ref.rif || {}; (ref.rif[f.k] = ref.rif[f.k] || []).push(live[f.k]); rifNuovi = true; }
+                        if (rifiutato(ref, f.k, live[f.k])) visti.push(testo);
+                        else dett.push({s: side, k: f.k, v: live[f.k]});
                     }
                 });
             });
             if (changes.length > 0) {
                 var existing = alerts[key];
                 // Lista delle singole variazioni gia ignorate (dismiss mirato)
-                var dl = (existing && existing.dismissedList) ? existing.dismissedList : [];
+                var dl = visti.slice();
                 // Retrocompatibilita: vecchio formato con dismissed=true => ignora tutto cio che era visibile
                 if (existing && existing.dismissed && existing.dismissedTooltip) {
                     existing.dismissedTooltip.split(' | ').forEach(function(c){ if(dl.indexOf(c)<0) dl.push(c); });
@@ -1495,12 +1505,14 @@ function collect(intervalMin, carriers, containers) {
                     tooltip: visible.join(' | '),
                     changes: changes,
                     dismissedList: dl,
+                    dett: dett,
                     at: (existing && existing.at) ? existing.at : now.toISOString()
                 };
             } else {
                 delete alerts[key];
             }
         });
+        if (rifNuovi) ls.savePairs(pairs);
         localStorage.setItem('tcp_pair_alerts', JSON.stringify(alerts));
     })();
 
@@ -2445,6 +2457,7 @@ function tcpRefresh(){
 }
 // ── MODIFICA VIAGGIO DA RIUTILIZZO ──
 var _editPairIdx=null;
+var _editGest=null; // valori del gestionale prima della modifica di un riutilizzo
 function doEditPair(i){
     var p=lp()[i];if(!p)return;
     _editPairIdx=i;
@@ -2457,7 +2470,13 @@ function doEditPairChoice(side){
     var p=lp()[_editPairIdx];if(!p)return;
     var o=side==='imp'?p.imp:p.exp;
     var orders=lo();
-    if(!orders.find(function(x){return x.id===o.id&&(x.traffic||'').toLowerCase()===(o.traffic||'').toLowerCase();}))orders.push(o);
+    var _v=orders.find(function(x){return x.id===o.id&&(x.traffic||'').toLowerCase()===(o.traffic||'').toLowerCase();});
+    if(!_v)orders.push(o);
+    else{
+        // Il modulo parte dai dati del riutilizzo, non da quelli originali del gestionale
+        _editGest={id:o.id,traffic:(o.traffic||'').toLowerCase(),val:{}};
+        ['carrier','cont','contNr','address','delivery','port','branch'].forEach(function(k){_editGest.val[k]=_v[k];if(o[k])_v[k]=o[k];});
+    }
     so(orders);
     doEdit(o.id,o.traffic);
 }
@@ -2485,6 +2504,7 @@ function saveEdit(){
     const id=document.getElementById('edit-id').value;
     const origTraffic=(document.getElementById('edit-orig-traffic').value||'').toLowerCase();
     const orders=lo();const o=orders.find(x=>x.id===id&&(!origTraffic||(x.traffic||'').toLowerCase()===origTraffic));if(!o)return;
+    const _prima=Object.assign({},o,_editGest&&_editGest.id===id&&_editGest.traffic===origTraffic?_editGest.val:{});_editGest=null;
     o.traffic=document.getElementById('edit-traffic').value.trim()||o.traffic;
     o.carrier=document.getElementById('edit-carrier').value.trim()||o.carrier;
     o.cont=document.getElementById('edit-cont').value.trim()||o.cont;
@@ -2500,6 +2520,9 @@ function saveEdit(){
     // Aggiorna anche la coppia abbinata se esiste (solo il lato corrispondente: evita di sovrascrivere sia IMP che EXP quando condividono lo stesso Nr. Container)
     const pairs=lp();let pairsChanged=false;
     pairs.forEach(p=>{
+        // Il valore del gestionale che hai corretto non va piu' riproposto
+        const _lato=origTraffic==='import'&&p.imp.id===id?p.imp:origTraffic==='export'&&p.exp.id===id?p.exp:null;
+        if(_lato)['delivery','address','port','carrier','cont'].forEach(k=>{if(_prima[k]!==o[k])tcpRifiuta(_lato,k,_prima[k]);if(_lato.rif&&_lato.rif[k])_lato.rif[k]=_lato.rif[k].filter(v=>v!==o[k]);});
         if(origTraffic==='import'&&p.imp.id===id){Object.assign(p.imp,{carrier:o.carrier,cont:o.cont,contNr:o.contNr,address:o.address,delivery:o.delivery,port:o.port,branch:o.branch});pairsChanged=true;}
         if(origTraffic==='export'&&p.exp.id===id){Object.assign(p.exp,{carrier:o.carrier,cont:o.cont,contNr:o.contNr,address:o.address,delivery:o.delivery,port:o.port,branch:o.branch});pairsChanged=true;}
     });
@@ -2520,7 +2543,14 @@ function saveEdit(){
         if(row.cells[8])row.cells[8].textContent=o.port;
     }
 }
-function closeEdit(){document.getElementById('edit-modal').style.display='none';}
+function closeEdit(){
+    document.getElementById('edit-modal').style.display='none';
+    if(!_editGest)return;
+    // Chiuso senza salvare: il viaggio torna com'era
+    const orders=lo(),o=orders.find(x=>x.id===_editGest.id&&(x.traffic||'').toLowerCase()===_editGest.traffic);
+    if(o){Object.assign(o,_editGest.val);so(orders);}
+    _editGest=null;
+}
 
 // ── AGGIUNGI VIAGGIO MANUALE ──
 function openAddManual(){
@@ -4812,6 +4842,13 @@ function tcpToast(msg,duration){
     clearTimeout(t._timer);
     t._timer=setTimeout(function(){t.style.opacity='0';},duration||4000);
 }
+// Ricorda sul riutilizzo che un valore del gestionale e' stato rifiutato (al massimo 5 per campo)
+function tcpRifiuta(ref,k,v){
+    if(!ref||v===undefined||v==='')return;
+    ref.rif=ref.rif||{};var l=ref.rif[k]=ref.rif[k]||[];
+    if(l.indexOf(v)<0)l.push(v);
+    if(l.length>5)l.shift();
+}
 function tcpDismissPairAlert(elOrIdx,ev){
     if(ev){ev.stopPropagation();ev.preventDefault();}
     var key=typeof elOrIdx==='string'?elOrIdx:(elOrIdx&&elOrIdx.dataset?elOrIdx.dataset.k:String(elOrIdx));
@@ -4824,6 +4861,9 @@ function tcpDismissPairAlert(elOrIdx,ev){
         var vis=(a.tooltip||'').split(' | ').filter(Boolean);
         vis.forEach(function(c){if(dl.indexOf(c)<0)dl.push(c);});
         a.dismissedList=dl;
+        var _pr=lp(),_pp=_pr.find(function(p){return _tcpPairKey(p)===key;});
+        if(_pp){(a.dett||[]).forEach(function(d){tcpRifiuta(_pp[d.s],d.k,d.v);});sp(_pr);}
+        a.dett=[];
         a.tooltip='';
         // Pulizia campi vecchio formato
         delete a.dismissed;delete a.dismissedTooltip;
@@ -4839,6 +4879,8 @@ function tcpAccettaVariazione(elOrIdx,ev){
     var orders=lo();
     var fields=['delivery','address','port','carrier','cont'];
     var changed=false;
+    // Si accettano solo le variazioni mostrate: quelle gia' ignorate restano come le hai corrette
+    var _dett=null;try{_dett=(JSON.parse(localStorage.getItem('tcp_pair_alerts')||'{}')[key]||{}).dett||null;}catch(e){}
     pairs.forEach(function(p){
         var pKey=((p.imp&&p.imp.contNr)||(p.imp&&p.imp.id)||'')+'|'+(( p.exp&&p.exp.contNr)||(p.exp&&p.exp.id)||'');
         if(pKey!==key)return;
@@ -4847,7 +4889,9 @@ function tcpAccettaVariazione(elOrIdx,ev){
             var live=orders.find(function(o){return o.id===ref.id&&(o.traffic||'').toLowerCase()===(ref.traffic||'').toLowerCase();});
             if(!live)return;
             fields.forEach(function(f){
+                if(_dett&&!_dett.some(function(d){return d.s===side&&d.k===f;}))return;
                 if(live[f]!==undefined&&ref[f]!==undefined&&live[f]!==ref[f]){
+                    if(ref.rif)delete ref.rif[f];
                     ref[f]=live[f];
                     changed=true;
                 }
@@ -4858,7 +4902,7 @@ function tcpAccettaVariazione(elOrIdx,ev){
     // Rimuovi alert
     var alerts={};
     try{alerts=JSON.parse(localStorage.getItem('tcp_pair_alerts')||'{}')}catch(e){}
-    delete alerts[key];
+    if(alerts[key]){alerts[key].tooltip='';alerts[key].dett=[];}
     localStorage.setItem('tcp_pair_alerts',JSON.stringify(alerts));
     rPairs();
     tcpToast('\u2713 Variazione accettata e coppia aggiornata');
@@ -4908,7 +4952,7 @@ document.addEventListener('DOMContentLoaded',()=>{setTimeout(tcpApriSuggeriti,15
     setTimeout(function(){
         var _pal={};
         try{_pal=JSON.parse(localStorage.getItem('tcp_pair_alerts')||'{}');}catch(e){}
-        var _nAl=Object.values(_pal).filter(function(a){return !a.dismissed;}).length;
+        var _nAl=Object.values(_pal).filter(function(a){return a&&a.tooltip&&!a.dismissed;}).length;
         if(_nAl>0)tcpToast('\u26a0\ufe0f '+_nAl+' riutilizz'+(_nAl===1?'o':'i')+' con dati modificati',6000);
     },500);});
 <\/script>
