@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         S.R.C - Script Riutilizzo Container
 // @namespace    http://tampermonkey.net/
-// @version      3.8
+// @version      3.9
 // @description  S.R.C - Script Riutilizzo Container per C.r.t. | (c) 2026 Vittorio Zingoni - All rights reserved
 // @match        *://*/*
 // @grant        none
@@ -3125,13 +3125,6 @@ function _pushUndo(){
     if(s.length>5)s.shift();
     _setUndoStack(s);
 }
-function tcpUndo(){
-    var s=_getUndoStack();
-    if(!s.length)return;
-    sp(JSON.parse(s.pop()));
-    _setUndoStack(s);
-    rPairs();
-}
 // Ripristina visibilità bottone undo al caricamento
 
 function tcpCopiaExcel(i){
@@ -4983,7 +4976,6 @@ document.addEventListener('DOMContentLoaded',()=>{setTimeout(tcpApriSuggeriti,15
         <input id="search-viaggi" type="text" placeholder="container, indirizzo, porto..." style="border:1px solid #aac4e0;border-radius:4px;padding:4px 10px;font-size:11px;width:260px;margin-left:8px;" onkeydown="if(event.key==='Enter'){tcpSearchViaggi(this.value);}">
         <button onclick="tcpSearchViaggi(document.getElementById('search-viaggi').value)" style="background:#002856;color:white;border:none;border-radius:4px;padding:5px 10px;cursor:pointer;font-size:11px;">🔍 Cerca</button>
         <button onclick="document.getElementById('search-viaggi').value='';tcpSearchViaggi('');" style="background:#888;color:white;border:none;border-radius:4px;padding:5px 9px;cursor:pointer;font-size:11px;">✕ Pulisci</button>
-        <button id="btn-undo" onclick="tcpUndo()" style="background:#e67e22;color:white;border:none;border-radius:4px;padding:5px 10px;cursor:pointer;font-size:11px;font-weight:bold;" title="Annulla ultima operazione">↩ Annulla</button>
         <button onclick="tcpCercaCodiceBacheca()" style="background:#6a1fb8;color:white;border:none;border-radius:4px;padding:5px 10px;cursor:pointer;font-size:11px;font-weight:bold;margin-left:4px;" title="Cerca a quale container corrisponde un codice bacheca">📢 Cerca codice</button>
         <span id="visible-count" style="margin-left:auto;font-size:11px;color:#555;white-space:nowrap;font-weight:bold;"></span>
     </div>
