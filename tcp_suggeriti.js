@@ -88,9 +88,18 @@ function tappe(addr) {
 var memo = {};
 function trova(t) {
     if (memo[t] !== undefined) return memo[t];
-    var l = cerca(t);
+    var l = sanMarino(t); if (l) return (memo[t] = l);
+    l = cerca(t);
     if (l) l = Object.assign({}, l, { cap: (t.match(/(?:^|\D)(\d{5})(?!\d)/) || [])[1] || '', orig: norm(t.replace(/\([^)]*\)?|\d{5}/g, ',').split(',').filter(function (x) { return x.trim(); })[0]) });
     return (memo[t] = l);
+}
+// San Marino e le sue localita': per posizione e km vale Cerasolo (RN), per indicazione di Vittorio
+var CERASOLO = { nome: 'CERASOLO', pv: 'RN', lat: 43.988, lon: 12.530, cap: '47853', orig: 'CERASOLO' };
+var RSM = 'SAN MARINO|REPUBBLICA DI SAN MARINO|SAN MARINO CITTA|CITTA DI SAN MARINO|CHIESANUOVA|SERRAVALLE|DOGANA|BORGO MAGGIORE|DOMAGNANO|FAETANO|FIORENTINO|ACQUAVIVA|MONTEGIARDINO|FALCIANO|GALAZZANO|GUALDICCIOLO|ROVERETA|MURATA|CAILUNGO|CA RAGNI|VENTOSO'.split('|');
+function sanMarino(t) {
+    var cap = (t.match(/(?:^|\D)(\d{5})(?!\d)/) || [])[1] || '', nome = norm(t.replace(/\([^)]*\)?|\d{5}/g, ' ')), rsm = /\(\s*R?\.?\s*S\.?\s*M\.?\s*\)/i.test(t), vuota = /\(\s*\)/.test(t);
+    var si = /^4789\d$/.test(cap) || (!cap && RSM.indexOf(nome) >= 0 && (rsm || vuota || (/SAN MARINO/.test(nome) && t.indexOf('(') < 0)));
+    return si ? Object.assign({}, CERASOLO, { vera: nome || 'SAN MARINO' }) : null;
 }
 function cerca(t) {
     var cap = (t.match(/(?:^|\D)(\d{5})(?!\d)/) || [])[1] || '';
@@ -120,7 +129,7 @@ function cerca(t) {
     if (pCap && pv && pCap.pv === pv) return { nome: pezzi[0] || pCap.nome, pv: pv, lat: pCap.lat, lon: pCap.lon, daCap: true };
     return null;   // estero o non riconosciuta
 }
-function titolo(l) { return l.nome.toLowerCase().replace(/(^|\s)\S/g, function (c) { return c.toUpperCase(); }) + ' (' + l.pv + ')'; }
+function titolo(l) { return (l.vera || l.nome).toLowerCase().replace(/(^|\s)\S/g, function (c) { return c.toUpperCase(); }) + ' (' + (l.vera ? 'RSM' : l.pv) + ')'; }
 
 var PORTI = { SPZ: { lat: 44.106, lon: 9.862 }, LIV: { lat: 43.580, lon: 10.315 }, GOA: { lat: 44.412, lon: 8.890 } };
 function porto(p) {
@@ -496,6 +505,7 @@ function orario(q) { return q.noto ? ora(q.min) : 'orario da confermare'; }
 function avvisi(x) {
     var h = ''; if (x.o.adr) h += bag('rd', 'ADR'); if (x.o.ldv) h += bag('wr', 'LDV emessa');
     if (x.pos.length > 1) h += bag('wr', 'controlla tappe', 'L\u2019ordine delle tappe nel gestionale pu\u00f2 essere sbagliato');
+    if (x.pos.some(function (p) { return p.vera; })) h += bag('al', 'km da Cerasolo', 'San Marino non \u00e8 nelle tabelle: uso Cerasolo (RN)');
     if (x.pos.some(function (p) { return p.daCap; })) h += bag('wr', 'posizione dal CAP', 'Localit\u00e0 non trovata per nome: uso il centro del CAP'); return h;
 }
 function rif(x, campo) { var l = x.tutti.map(function (o) { return o[campo]; }).filter(Boolean).filter(function (v, i, a) { return a.indexOf(v) === i; }); return l.slice(0, 4).join(', ') + (l.length > 4 ? ' +' + (l.length - 4) : ''); }
@@ -696,7 +706,7 @@ if (box) {
         if (attr('data-rip')) { salvaIgnorate(ignorate().filter(function (x) { return x.k !== attr('data-rip'); })); rifai(); stato('Proposta ripristinata'); }
         if (a === 'ript') { salvaIgnorate([]); rifai(); stato('Proposte ripristinate'); }
         if (a === 'annr') { inModifica = null; bozza = Object.assign({}, VUOTA); disegna(); }
-        var da = function (x, azione) { var d = String(x.o.place || '').replace(/\s+/g, ' ').trim(), l = x.pos[azione === 'maiE' ? 0 : x.pos.length - 1]; apriForm({ ditta: d.replace(/,/g, ' '), loc: l.orig || l.nome, azione: azione }); };
+        var da = function (x, azione) { var d = String(x.o.place || '').replace(/\s+/g, ' ').trim(), l = x.pos[azione === 'maiE' ? 0 : x.pos.length - 1]; apriForm({ ditta: d.replace(/,/g, ' '), loc: l.vera || l.orig || l.nome, azione: azione }); };
         if (attr('data-reg')) da(ultimo.tutti.find(function (x) { return x.n === attr('data-reg'); }).I, 'preferisci');
         if (attr('data-rege')) ultimo.tutti.forEach(function (x) { x.prop.forEach(function (p) { if (p.sigla === attr('data-rege')) da(p.E, 'maiE'); }); });
     });
