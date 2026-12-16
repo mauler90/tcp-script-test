@@ -452,9 +452,15 @@ function risparmioAttuale(I, E, tappa, fatt) {
     var km = via ? tratto(ult, via, fatt).km + tratto(via, pri, fatt).km : tratto(ult, pri, fatt).km;
     return { km: km, risp: Math.round((i2.km + e1.km) / 2 - km), via: via ? (tappa || 'Arezzo') : '' };
 }
+var CORRETTI = ['carrier', 'cont', 'contNr', 'address', 'delivery', 'port', 'branch'];
 function migliorabili(coppie, ordini, reg, impL, expL, fatt, nasc, primo, presi) {
     var perSid = {}, base = arezzo(), l = [], viste = 0; ordini.forEach(function (o) { if (!o.missing) perSid[sid(o)] = o; });
-    function voce(o) { o = o && perSid[sid(o)]; if (!o) return null; var q = quando(o.delivery), st = tappe(o.address), pos = st.map(trova); return q && st.length && pos.every(Boolean) ? creaVoce(o, q, pos, regolePer(o, reg)) : null; }
+    // Valgono i dati del riutilizzo, che possono essere stati corretti a mano; dal gestionale solo ditta, LDV, ADR e simili
+    function voce(r) {
+        var vivo = r && perSid[sid(r)]; if (!vivo) return null;
+        var o = Object.assign({}, vivo); CORRETTI.forEach(function (k) { if (r[k]) o[k] = r[k]; });
+        var q = quando(o.delivery), st = tappe(o.address), pos = st.map(trova); return q && st.length && pos.every(Boolean) ? creaVoce(o, q, pos, regolePer(o, reg)) : null;
+    }
     function prova(I, E) {   // regole normali oppure, se la coppia attraversa un weekend, via Arezzo
         if (nasc[I.h + '-' + E.h]) return null;
         var p = valuta(I, E, fatt, true), lun = !p && base && dopoWeekend(I.q.giorno);
@@ -693,7 +699,7 @@ function disegnaMigliora() {
     var c = document.getElementById('migliora-content'), u = ultimo; if (!c) return;
     var b = document.querySelector('.tb[data-t="migliora"]'); if (b) b.innerHTML = '&#128257; Migliora' + (u.mig.length ? ' (' + u.mig.length + ')' : '');
     var h = '<div id="tcp-mig" class="tcp-sug"><div class="bar"><b>Riutilizzi a programma migliorabili</b><button data-a="ric" style="background:#27ae60">\u21bb Ricalcola</button><span class="s" role="status" id="mig-stato"></span></div>'
-        + '<p>' + (u.mig.length ? '<b>' + u.mig.length + '</b> su ' + u.migViste + ' riutilizzi ancora modificabili' : 'Nessuno dei ' + u.migViste + ' riutilizzi ancora modificabili') + (u.mig.length > 1 ? ' hanno' : ' ha') + ' un\u2019alternativa che fa risparmiare almeno ' + R.simile + ' km in pi\u00f9. Contano solo i carichi da <b>' + gma(u.primo) + '</b> in poi.</p>';
+        + '<p>' + (u.mig.length ? '<b>' + u.mig.length + '</b> su ' + u.migViste + ' riutilizzi ancora modificabili' : (u.migViste ? 'Nessuno dei riutilizzi ancora modificabili (' + u.migViste + ')' : 'Nessun riutilizzo ancora modificabile')) + (u.mig.length > 1 ? ' hanno' : ' ha') + ' un\u2019alternativa che fa risparmiare almeno ' + R.simile + ' km in pi\u00f9. Contano solo i carichi da <b>' + gma(u.primo) + '</b> in poi.</p>';
     u.mig.forEach(function (g) {
         h += '<div class="g" style="margin-top:8px"><div class="i"><span class="n">' + g.n + '</span> <b>A programma</b>' + schedaViaggio(g.I, 'Scarico') + '<div style="margin-top:6px"></div>' + schedaViaggio(g.E, 'Carico')
             + '<div style="margin-top:4px">' + esc(g.I.o.carrier) + ' \u00b7 ' + g.ora.km + ' km' + (g.ora.via ? ' via ' + esc(g.ora.via) : '') + ' \u00b7 ' + (g.ora.risp >= 0 ? 'risparmio ~' + g.ora.risp + ' km' : '<b>' + (-g.ora.risp) + ' km in pi\u00f9</b> di due viaggi separati') + '</div></div><div class="pp">'
@@ -718,6 +724,16 @@ function cambiaRiutilizzo(sigla) {
     var acapo = String.fromCharCode(10);
     if (!confirm('Annullo il riutilizzo a programma:' + acapo + luoghi(g.I) + ' \u2192 ' + luoghi(g.E) + acapo + acapo + 'e seleziono in Nuovi Viaggi:' + acapo + luoghi(p.I) + ' \u2192 ' + luoghi(p.E) + acapo + acapo + 'Per confermare il cambio dovrai cliccare Abbina. Continuo?')) return;
     rmPair(n);
+    // Le correzioni fatte sul riutilizzo passano ai viaggi liberi, altrimenti andrebbero perse nel nuovo abbinamento
+    var vivi = leggi('tcp_mon_orders');
+    [g.I.o, g.E.o].forEach(function (o) {
+        var v = vivi.find(function (x) { return sid(x) === sid(o); }), t = document.getElementById('row-' + sid(o)); if (!v) return;
+        CORRETTI.forEach(function (k) { if (o[k]) v[k] = o[k]; });
+        if (!t) return;
+        t.dataset.carrier = o.carrier; t.dataset.cont = o.cont; t.dataset.delivery = o.delivery; t.dataset.port = (o.port || '').toLowerCase(); t.dataset.address = o.address;
+        [[4, o.cont], [6, o.delivery], [7, o.address], [8, o.port]].forEach(function (c) { if (t.cells[c[0]] && t.cells[c[0]].textContent !== c[1]) t.cells[c[0]].textContent = c[1]; });
+    });
+    so(vivi);
     [g.I.o, g.E.o].forEach(function (o) {   // le righe tornano libere
         var t = document.getElementById('row-' + sid(o)), k = document.getElementById('chk-' + sid(o));
         if (t) { t.style.background = ''; t.dataset.paired = 'false'; } if (k) { k.disabled = false; k.checked = false; }
