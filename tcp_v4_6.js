@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         S.R.C - Script Riutilizzo Container
 // @namespace    http://tampermonkey.net/
-// @version      3.7
+// @version      3.8
 // @description  S.R.C - Script Riutilizzo Container per C.r.t. | (c) 2026 Vittorio Zingoni - All rights reserved
 // @match        *://*/*
 // @grant        none
@@ -1999,7 +1999,7 @@ function showTab(t){
     const editFlt2=document.getElementById('btn-edit-float');if(editFlt2)editFlt2.style.display='none';
     if(t==='pairs')rPairs();
     if(t==='planner')rPlanner();
-    if(t==='suggeriti')tcpApriSuggeriti();
+    if(t==='suggeriti'||t==='migliora')tcpApriSuggeriti();
     if(t==='syncreport'){
         var _srEl=document.getElementById('sr-timestamps');
         if(_srEl){
@@ -3456,10 +3456,58 @@ function tcpImportPairsFile(input){
     reader.readAsText(file,'UTF-8');
 }
 // -- PUBLISH SU GIST --
-function tcpPublishGist(){
+// ── Controllo prima di pubblicare: confronta i dati online con quelli di questo computer ──
+function tcpControllaGist(tok,gid){
+    var btn=document.getElementById('btn-gist-publish');
+    if(btn){btn.textContent='Controllo...';btn.disabled=true;}
+    function fine(){if(btn){btn.textContent='\u2601\uFE0F Pubblica';btn.disabled=false;}}
+    fetch('https://api.github.com/gists/'+gid,{headers:{'Authorization':'Bearer '+tok},cache:'no-store'})
+        .then(function(r){return r.status===404?null:r.json().then(function(d){if(!d.files)throw new Error(d.message||('errore '+r.status));return d;});})
+        .then(function(d){
+            fine();
+            var manca=d?tcpMancantiGist(d.files):[];
+            if(!manca.length){tcpChiudiAvvisoGist();tcpPublishGist(true);return;}
+            tcpAvvisoGist(manca);
+        })
+        .catch(function(e){fine();tcpToast('Pubblicazione non eseguita: controllo dei dati online non riuscito ('+e.message+')',6000);});
+}
+function tcpMancantiGist(files){
+    function leggi(nome,campo){try{var f=files[nome];if(!f||f.truncated)return [];return JSON.parse(f.content)[campo]||[];}catch(e){return [];}}
+    function locale(k){try{return JSON.parse(localStorage.getItem(k)||'[]')||[];}catch(e){return [];}}
+    var out=[],qui={},tolti={},lun=monday(0);
+    lp().forEach(function(p){qui[_tcpPairKey(p)]=1;});
+    locale('tcp_removed_pairs').forEach(function(x){tolti[x.key||x]=1;});
+    // Contano solo i riutilizzi ancora validi: quelli scaduti o annullati apposta possono sparire
+    var validi=leggi('tcp_pairs.json','pairs').filter(function(p){var d=p&&p.exp&&pd(p.exp.delivery||'');return d&&d>=lun&&!tolti[_tcpPairKey(p)];});
+    var persi=validi.filter(function(p){return !qui[_tcpPairKey(p)];}).length;
+    if(persi>=3&&persi>=validi.length*0.2)out.push(persi+' riutilizzi ancora validi su '+validi.length);
+    var t=leggi('tcp_tratte.json','tratte').length,tl=locale('tcp_tratte').length;
+    if(t-tl>=10&&t-tl>=t*0.1)out.push((t-tl)+' tratte su '+t);
+    var a=leggi('tcp_alias.json','alias').length,al=locale('tcp_tratte_alias').length;
+    if(a>=3&&al<a/2)out.push((a-al)+' alias su '+a);
+    return out;
+}
+function tcpChiudiAvvisoGist(){var e=document.getElementById('tcp-avviso-gist');if(e)e.remove();}
+function tcpAvvisoGist(manca){
+    tcpChiudiAvvisoGist();
+    var d=document.createElement('div');d.id='tcp-avviso-gist';
+    d.setAttribute('role','alertdialog');
+    d.style.cssText='position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:100001;background:white;color:#002856;border:3px solid #c0392b;border-radius:8px;padding:16px 20px;max-width:560px;width:90%;box-shadow:0 8px 30px rgba(0,0,0,0.35);font-size:13px;line-height:1.5;';
+    var h=document.createElement('div');h.style.cssText='font-weight:bold;font-size:15px;color:#c0392b;margin-bottom:6px;';h.textContent='Pubblicazione fermata';
+    var p=document.createElement('div');p.textContent='Nei tuoi dati online ci sono elementi che su questo computer non ci sono: '+manca.join(', ')+'. Pubblicando andrebbero persi.';
+    var q=document.createElement('div');q.style.cssText='margin-top:6px;';q.textContent='Se questo computer \u00e8 nuovo o il browser \u00e8 stato svuotato, prima recupera i dati online.';
+    var b=document.createElement('div');b.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;';
+    function tasto(t,c,f){var x=document.createElement('button');x.textContent=t;x.style.cssText='background:'+c+';color:white;border:none;border-radius:4px;padding:7px 14px;cursor:pointer;font-size:12px;font-weight:bold;';x.addEventListener('click',function(){tcpChiudiAvvisoGist();f();});b.appendChild(x);}
+    tasto('Recupera i dati online','#27ae60',function(){tcpRipristinaGist();});
+    tasto('Pubblica lo stesso','#c0392b',function(){tcpPublishGist(true);});
+    tasto('Annulla','#666',function(){});
+    d.appendChild(h);d.appendChild(p);d.appendChild(q);d.appendChild(b);document.body.appendChild(d);
+}
+function tcpPublishGist(controllato){
     var tok=localStorage.getItem('tcp_gist_token')||'';
     if(!tok){alert('Imposta prima il token GitHub nelle impostazioni Gist.');tcpGistSettings();return;}
     var gid=localStorage.getItem('tcp_gist_id')||'';
+    if(gid&&controllato!==true){tcpControllaGist(tok,gid);return;}
     var ts=new Date().toISOString();
     var pairs=lp();
     var tratte=[];try{tratte=JSON.parse(localStorage.getItem('tcp_tratte')||'[]');}catch(e){}
@@ -4882,6 +4930,7 @@ document.addEventListener('DOMContentLoaded',()=>{setTimeout(tcpApriSuggeriti,15
     <button class="tb on" data-t="viaggi" onclick="showTab('viaggi')">📋 Nuovi Viaggi (${orders.length})</button>
     <button class="tb" data-t="pairs" onclick="showTab('pairs')">🔗 Riutilizzi (${pairs.length})</button>
     <button class="tb" data-t="suggeriti" onclick="showTab('suggeriti')">&#128161; Suggeriti</button>
+    <button class="tb" data-t="migliora" onclick="showTab('migliora')">&#128257; Migliora</button>
     <button class="tb" data-t="planner" onclick="showTab('planner')">📅 Planner</button>
     <button class="tb" data-t="tratte" onclick="showTab('tratte')">🗺️ Tratte</button>
     <button class="tb" data-t="tariffario" onclick="showTab('tariffario')">💰 Tariffario</button>
@@ -4980,6 +5029,8 @@ document.addEventListener('DOMContentLoaded',()=>{setTimeout(tcpApriSuggeriti,15
 </div>
 
 <div id="t-suggeriti" class="tc" style="flex:1;overflow-y:auto;"><div id="suggeriti-content">Carico i suggerimenti&#8230;</div></div>
+
+<div id="t-migliora" class="tc" style="flex:1;overflow-y:auto;"><div id="migliora-content">Carico i suggerimenti&#8230;</div></div>
 
 <div id="t-planner" class="tc" style="flex:1;overflow-y:auto;">
     <div class="pl-nav">
