@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         S.R.C - Script Riutilizzo Container
 // @namespace    http://tampermonkey.net/
-// @version      3.10
+// @version      3.11
 // @description  S.R.C - Script Riutilizzo Container per C.r.t. | (c) 2026 Vittorio Zingoni - All rights reserved
 // @match        *://*/*
 // @grant        none
@@ -3403,9 +3403,16 @@ function tcpDoMerge(incoming){
         if(!found){toAdd.push(inc);}
         else if(foundType==='exact'){
             var _upd={};
-            if(inc.tappa&&!found.tappa)_upd.tappa=inc.tappa;
-            if(inc.km&&!found.km)_upd.km=inc.km;
-            if(Object.keys(_upd).length)updates.push({id:(found.imp.contNr||found.imp.id),upd:_upd});
+            // Tappa: vale la scelta piu' recente, anche quando e' stata tolta
+            var _tI=inc.tappaAt||'',_tF=found.tappaAt||'';
+            if(_tI>_tF){
+                _upd.tappaAt=_tI;
+                if((inc.tappa||'')!==(found.tappa||'')){_upd.tappa=inc.tappa||'';_upd.km=inc.km||0;_upd.costoGrezzo=0;}
+            }else if(!_tF&&inc.tappa&&!found.tappa)_upd.tappa=inc.tappa;
+            // I km del collega valgono solo se il giro e' lo stesso
+            var _tR=_upd.tappa!==undefined?_upd.tappa:(found.tappa||'');
+            if(inc.km&&!found.km&&_tR===(inc.tappa||''))_upd.km=inc.km;
+            if(Object.keys(_upd).length)updates.push({id:(found.imp.contNr||found.imp.id),upd:_upd,prima:_tF});
             ignored++;
         }
         else{
@@ -3432,7 +3439,8 @@ function tcpApplyMergePairs(toAdd,conflictResolutions,updates){
     // Applica aggiornamenti tappa/km su coppie esistenti
     (updates||[]).forEach(function(u){
         var p=pairs.find(function(x){return (x.imp.contNr||x.imp.id)===u.id;});
-        if(p)Object.assign(p,u.upd);
+        // Tappa cambiata qui mentre la sincronizzazione era in attesa di conferma: resta quella
+        if(p&&(p.tappaAt||'')<=(u.upd.tappaAt||u.prima||''))Object.assign(p,u.upd);
     });
     var resolved=[];
     try{resolved=JSON.parse(localStorage.getItem('tcp_resolved_conflicts')||'[]');}catch(e){}
@@ -4055,6 +4063,7 @@ function tcpSetTappa(i,val){
         p.km=0;p.costoGrezzo=0;
     }
     p.tappa=val;
+    p.tappaAt=new Date().toISOString(); // per la sincronizzazione: vince la scelta piu' recente
     sp(pairs);
     var old=document.getElementById('tcp-tappa-modal');if(old)old.remove();
     rPairs();
