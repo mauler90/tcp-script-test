@@ -61,6 +61,7 @@ function nuvola(corpo) {
 
 // ── Finestra ──
 var S = null;   // stato della finestra aperta
+var LIMITE_MESE = 50000;   // chiamate ResData al mese previste dal contratto
 var CSS = '#tcp-rd{position:fixed;inset:0;background:rgba(0,20,50,.45);z-index:99999;display:flex;align-items:center;justify-content:center;font-family:Arial,sans-serif}'
     + '#tcp-rd .bx{background:white;border-radius:8px;width:min(640px,94vw);max-height:90vh;overflow:auto;padding:16px 18px;color:#002856;font-size:12px;box-shadow:0 8px 30px rgba(0,0,0,.3)}'
     + '#tcp-rd h3{margin:0 0 6px;font-size:15px}#tcp-rd .s{color:#556;font-size:11px}#tcp-rd .tot{font-size:22px;font-weight:bold;margin:8px 0 2px}'
@@ -85,8 +86,9 @@ function disegna() {
     else if (S.errore && !r) h += '<div class="er">' + esc(S.errore) + '</div>';
     if (r) {
         if (r.ok) {
-            h += '<div class="tot">' + r.km + ' km</div><div class="s">' + (r.memoria ? 'gi\u00e0 calcolato in precedenza, nessuna chiamata consumata' + (r.at ? ' (' + new Date(r.at).toLocaleDateString('it-IT') + ')' : '') + ' \u00b7 <button class="lk" data-a="nuovo">richiedi di nuovo a ResData</button>' : 'appena calcolato da ResData') + (r.chiamateOggi !== undefined ? ' \u00b7 chiamate ResData oggi: ' + r.chiamateOggi : '') + '</div>';
+            h += '<div class="tot">' + r.km + ' km</div><div class="s">' + (r.memoria ? 'gi\u00e0 calcolato in precedenza, nessuna chiamata consumata' + (r.at ? ' (' + new Date(r.at).toLocaleDateString('it-IT') + ')' : '') + ' \u00b7 <button class="lk" data-a="nuovo">richiedi di nuovo a ResData</button>' : 'appena calcolato da ResData') + '</div>';
         } else h += '<div class="in">' + esc(r.error || 'Km non calcolati') + '</div>';
+        if (r.chiamateMese !== undefined) S.mese = r.chiamateMese;
         h += '<div style="margin-top:10px"><b>Tappe considerate</b> <span class="s">(a sinistra come risulta nel riutilizzo, in grassetto come l\u2019ha trovata ResData)</span></div><ol>';
         (r.punti || []).forEach(function (x, i) {
             var t = r.ok && r.trovati ? r.trovati[i] : null, diversa = t && !x.sost && !x.scelto && norm(t.description).indexOf(norm(x.nome).split(' ')[0]) < 0;
@@ -108,6 +110,7 @@ function disegna() {
         var arch = archivio(p);
         h += '<div class="s">Km attuali del riutilizzo: <b>' + (p.km || '\u2014') + '</b>' + (arch ? ' \u00b7 in archivio Tratte: <b>' + arch + '</b>' : '') + '</div>';
     }
+    if (S.mese !== undefined) { var pc = S.mese / LIMITE_MESE; h += '<div class="s" style="margin-top:8px' + (pc >= 0.8 ? ';color:#b35c00;font-weight:bold' : '') + '">Chiamate ResData questo mese: ' + S.mese.toLocaleString('it-IT') + ' su ' + LIMITE_MESE.toLocaleString('it-IT') + (pc >= 1 ? ' \u2014 limite raggiunto' : pc >= 0.8 ? ' \u2014 vicino al limite' : '') + '</div>'; }
     h += '<div class="az">' + (r && r.ok ? '<button class="ok" data-a="usa">Usa questi km (' + r.km + ')</button>' : '') + ((r && !r.ok) || (!r && S.errore && !S.caricando) ? '<button data-a="riprova">Riprova</button>' : '') + '<button class="gr" data-a="chiudi">Chiudi</button></div></div>';
     o.innerHTML = h;
 }
@@ -140,7 +143,7 @@ function cerca() {
     S.cercando = true; S.errCerca = ''; S.trovati = null; disegna();
     var io = S;
     nuvola({ azione: 'cerca', testo: q }).then(function (d) {
-        if (io !== S) return; S.cercando = false; if (d.ok) S.trovati = d.punti || []; else S.errCerca = d.error || 'Errore'; disegna();
+        if (io !== S) return; S.cercando = false; if (d.chiamateMese !== undefined) S.mese = d.chiamateMese; if (d.ok) S.trovati = d.punti || []; else S.errCerca = d.error || 'Errore'; disegna();
     }).catch(function (e) { if (io !== S) return; S.cercando = false; S.errCerca = e.message; disegna(); });
 }
 function scegli(j) {
