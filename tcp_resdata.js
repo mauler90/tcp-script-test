@@ -67,40 +67,44 @@ var CSS = '#tcp-rd{position:fixed;inset:0;background:rgba(0,20,50,.45);z-index:9
     + '#tcp-rd ol{margin:8px 0;padding-left:22px}#tcp-rd li{padding:4px 0;border-bottom:1px solid #eef2f8;line-height:1.45}#tcp-rd .tr{font-weight:bold}#tcp-rd .dv{color:#b35c00}'
     + '#tcp-rd button{background:#002856;color:white;border:none;border-radius:4px;padding:6px 12px;cursor:pointer;font-size:12px;font-weight:bold}#tcp-rd button.ok{background:#27ae60}#tcp-rd button.gr{background:#aaa}'
     + '#tcp-rd .lk{background:none;color:#1a65b8;border:none;padding:0 0 0 6px;text-decoration:underline;font-weight:normal;font-size:11px}#tcp-rd .er{background:#fbdcd8;color:#8b1a1a;border-radius:4px;padding:6px 8px;margin:8px 0}'
+    + '#tcp-rd .in{background:#eef4fc;color:#002856;border-radius:4px;padding:6px 8px;margin:8px 0}#tcp-rd .b.nt{background:#ffe9b8;color:#6b4a00}'
     + '#tcp-rd .av{background:#ffe9b8;color:#6b4a00;border-radius:4px;padding:6px 8px;margin:8px 0}#tcp-rd .b{display:inline-block;border-radius:3px;padding:0 5px;font-size:10px;font-weight:bold;background:#e4e9f2;color:#33475f;margin-left:4px}'
     + '#tcp-rd .cb{background:#f4f8fd;border:1px solid #c8d8f0;border-radius:5px;padding:8px;margin-top:6px}#tcp-rd input[type=text]{border:1px solid #aac4e0;border-radius:4px;padding:5px 7px;font-size:12px;width:200px}'
     + '#tcp-rd .rs button{background:white;color:#002856;border:1px solid #aac4e0;margin:3px 4px 0 0;font-weight:normal;font-size:11px;padding:3px 8px}#tcp-rd .az{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}';
 
 function chiudi() { var o = document.getElementById('tcp-rd'); if (o) o.remove(); S = null; }
-function luogo(p) { return p ? esc(p.description) + ' <span class="s">(' + esc([p.province, p.postalCode].filter(Boolean).join(' ')) + ')</span>' : '?'; }
+function luogo(p) { var x = p ? [p.province, p.postalCode].filter(Boolean).join(' ') : ''; return p ? esc(p.description) + (x ? ' <span class="s">(' + esc(x) + ')</span>' : '') : '?'; }
 function inviato(p) { return esc(p.nome) + (p.pv || p.cap ? ' <span class="s">(' + esc([p.pv, p.cap].filter(Boolean).join(' ')) + ')</span>' : ''); }
 
 function disegna() {
     var o = document.getElementById('tcp-rd'); if (!o || !S) return;
     var p = S.pair, r = S.ris, h = '<style>' + CSS + '</style><div class="bx" role="dialog" aria-label="Km ResData"><h3>&#128207; Km ResData del giro completo</h3>';
-    h += '<div class="s">' + esc(p.imp.carrier || '') + ' ' + esc(p.imp.cont || '') + ' \u00b7 ' + esc(p.imp.contNr || p.imp.id) + ' \u2192 ' + esc(p.exp.contNr || p.exp.id) + '</div>';
+    h += '<div class="s">' + esc(p.imp.carrier || '') + ' ' + esc(p.imp.cont || '') + ' \u00b7 ' + esc(p.imp.contNr || p.imp.id) + ' \u2192 ' + esc(p.exp.reqBranch ? (/^LEF/i.test(p.exp.reqBranch) ? '' : 'LEF ') + p.exp.reqBranch : (p.exp.contNr || p.exp.id)) + '</div>';
     if (S.weekend && !p.tappa) h += '<div class="av">Riutilizzo del weekend senza tappa intermedia: se l\u2019autista si ferma (es. Arezzo) impostala prima col tasto \u2691.</div>';
     if (S.caricando) h += '<p>Calcolo in corso\u2026</p>';
     else if (S.errore && !r) h += '<div class="er">' + esc(S.errore) + '</div>';
     if (r) {
         if (r.ok) {
             h += '<div class="tot">' + r.km + ' km</div><div class="s">' + (r.memoria ? 'gi\u00e0 calcolato in precedenza, nessuna chiamata consumata' + (r.at ? ' (' + new Date(r.at).toLocaleDateString('it-IT') + ')' : '') + ' \u00b7 <button class="lk" data-a="nuovo">richiedi di nuovo a ResData</button>' : 'appena calcolato da ResData') + (r.chiamateOggi !== undefined ? ' \u00b7 chiamate ResData oggi: ' + r.chiamateOggi : '') + '</div>';
-        } else h += '<div class="er">' + esc(r.error || 'Errore') + '</div>';
+        } else h += '<div class="in">' + esc(r.error || 'Km non calcolati') + '</div>';
         h += '<div style="margin-top:10px"><b>Tappe considerate</b> <span class="s">(a sinistra come risulta nel riutilizzo, in grassetto come l\u2019ha trovata ResData)</span></div><ol>';
         (r.punti || []).forEach(function (x, i) {
             var t = r.ok && r.trovati ? r.trovati[i] : null, diversa = t && !x.sost && !x.scelto && norm(t.description).indexOf(norm(x.nome).split(' ')[0]) < 0;
-            h += '<li>' + inviato(x) + (x.scelto ? '<span class="b">scelto a mano</span>' : '') + (x.sost ? '<span class="b" title="Sostituzione condivisa">\u2192 ' + esc(x.sost) + '</span><button class="lk" data-togli="' + esc(x.chiave) + '">togli sostituzione</button>' : '')
+            var g = srcGiro(x.src), puoTogliere = i > 0 && i < r.punti.length - 1 && g >= 0;
+            h += '<li>' + inviato(x) + (r.nonTrovato === i ? '<span class="b nt">da scegliere</span>' : '') + (x.daCap ? '<span class="b nt" title="Nome non trovato: ResData ha un solo comune con questo CAP">scelto dal CAP: ' + esc(x.daCap) + '</span>' : '') + (x.scelto ? '<span class="b">scelto a mano</span>' : '') + (x.sost ? '<span class="b" title="Sostituzione condivisa">\u2192 ' + esc(x.sost) + '</span><button class="lk" data-togli="' + esc(x.chiave) + '">togli sostituzione</button>' : '')
                 + (t ? '<br><span class="tr' + (diversa ? ' dv' : '') + '">' + luogo(t) + '</span>' : '')
-                + (x.fisso ? '' : '<button class="lk" data-cambia="' + i + '">cambia</button>');
+                + (x.fisso ? '' : '<button class="lk" data-cambia="' + i + '">cambia</button>') + (puoTogliere ? '<button class="lk" data-togli-tappa="' + g + '" title="Toglie questa tappa solo da questo calcolo">\u2715 togli tappa</button>' : '');
             if (S.cambia === i) {
                 h += '<div class="cb"><input type="text" id="rd-q" value="' + esc(S.q != null ? S.q : x.nome) + '" aria-label="Nome da cercare"> <button data-a="cerca">Cerca su ResData</button>'
                     + (x.chiave ? '<div style="margin-top:6px"><label><input type="checkbox" id="rd-ric"' + (S.ricorda ? ' checked' : '') + '> ricorda per tutte le volte che trovo <b>' + esc(x.nome) + (x.pv ? ' (' + esc(x.pv) + ')' : '') + '</b> (vale anche per il collega)</label></div>' : '')
-                    + '<div class="rs">' + (S.cercando ? '<span class="s">Cerco\u2026</span>' : S.trovati ? (S.trovati.length ? S.trovati.map(function (y, j) { return '<button data-scegli="' + j + '">' + esc(y.description) + ' (' + esc([y.province, y.postalCode].filter(Boolean).join(' ')) + ')</button>'; }).join('') : '<span class="s">Nessun punto trovato con questo nome.</span>') : '') + '</div>'
+                    + (S.trovati && !S.q && r.nonTrovato === i ? '<div class="s" style="margin-top:6px">Punti ResData della stessa provincia con lo stesso CAP o un nome simile:</div>' : '') + '<div class="rs">' + (S.cercando ? '<span class="s">Cerco\u2026</span>' : S.trovati ? (S.trovati.length ? S.trovati.map(function (y, j) { return '<button data-scegli="' + j + '">' + esc(y.description) + ' (' + esc([y.province, y.postalCode].filter(Boolean).join(' ')) + ')</button>'; }).join('') : '<span class="s">Nessun punto trovato con questo nome.</span>') : '') + '</div>'
                     + (S.errCerca ? '<div class="er">' + esc(S.errCerca) + '</div>' : '') + '<div class="s" style="margin-top:4px">Ogni ricerca consuma una chiamata.</div></div>';
             }
             h += '</li>';
         });
         h += '</ol>';
+        var via = S.giro.filter(function (x, i) { return S.tolti[i]; });
+        if (via.length) h += '<div class="s">Tappe tolte da questo calcolo: ' + S.giro.map(function (x, i) { return S.tolti[i] ? esc(x.orig || x.nome) + ' <button class="lk" data-rimetti="' + i + '">rimetti</button>' : ''; }).filter(Boolean).join(' \u00b7 ') + '</div>';
         var arch = archivio(p);
         h += '<div class="s">Km attuali del riutilizzo: <b>' + (p.km || '\u2014') + '</b>' + (arch ? ' \u00b7 in archivio Tratte: <b>' + arch + '</b>' : '') + '</div>';
     }
@@ -112,17 +116,23 @@ function archivio(p) {
     return t && t.km ? t.km : 0;
 }
 
+function attivi() { return S.giro.filter(function (x, i) { return !S.tolti[i]; }); }
 function punti() {
-    return S.giro.map(function (x) {
+    return attivi().map(function (x) {
         var k = norm(x.nome) + '|' + (x.pv || ''), o = S.forzati[k];
         return o ? { code: o.code, nome: x.nome, pv: x.pv } : (x.code ? { code: x.code, nome: x.nome, fisso: true } : { nome: x.nome, pv: x.pv, cap: x.cap });
     });
 }
+// Indice in S.giro del punto mandato in posizione src (le tappe tolte non vengono mandate)
+function srcGiro(src) { var n = -1; for (var i = 0; i < S.giro.length; i++) { if (S.tolti[i]) continue; if (++n === src) return i; } return -1; }
 function calcola(nuovo) {
     S.caricando = true; S.cambia = null; S.trovati = null; disegna();
     var io = S;
     nuvola({ azione: 'giro', punti: punti(), nuovo: !!nuovo }).then(function (d) {
-        if (io !== S) return; S.caricando = false; S.ris = d; S.errore = ''; disegna();
+        if (io !== S) return; S.caricando = false; S.ris = d; S.errore = '';
+        // Punto non riconosciuto: apro subito la scelta, con i punti proposti da ResData
+        if (!d.ok && d.nonTrovato != null && d.punti && d.punti[d.nonTrovato]) { S.cambia = d.nonTrovato; S.q = null; S.ricorda = true; S.trovati = d.suggeriti && d.suggeriti.length ? d.suggeriti : null; }
+        disegna();
     }).catch(function (e) { if (io !== S) return; S.caricando = false; S.ris = null; S.errore = e.message; disegna(); });
 }
 function cerca() {
@@ -174,9 +184,11 @@ function apri(i) {
         if (a('data-cambia') !== null) { var n = +a('data-cambia'); S.cambia = S.cambia === n ? null : n; S.q = null; S.trovati = null; S.errCerca = ''; S.ricorda = true; disegna(); var q = document.getElementById('rd-q'); if (q) { q.focus(); q.select(); } }
         if (a('data-scegli') !== null) scegli(+a('data-scegli'));
         if (a('data-togli')) togli(a('data-togli'));
+        if (a('data-togli-tappa') !== null) { S.tolti[+a('data-togli-tappa')] = true; calcola(); }
+        if (a('data-rimetti') !== null) { delete S.tolti[+a('data-rimetti')]; calcola(); }
     });
     o.addEventListener('keydown', function (e) { if (e.key === 'Escape') chiudi(); if (e.key === 'Enter' && e.target.id === 'rd-q') cerca(); });
-    S = { pair: p, chiave: chiavePair(p), giro: giroDi(p), forzati: {}, ris: null, weekend: typeof window.tcpIsWeekend === 'function' && window.tcpIsWeekend(p), ricorda: true };
+    S = { pair: p, chiave: chiavePair(p), giro: giroDi(p), forzati: {}, tolti: {}, ris: null, weekend: typeof window.tcpIsWeekend === 'function' && window.tcpIsWeekend(p), ricorda: true };
     calcola();
 }
 
