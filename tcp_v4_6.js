@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         S.R.C - Script Riutilizzo Container
 // @namespace    http://tampermonkey.net/
-// @version      3.11
+// @version      3.12
 // @description  S.R.C - Script Riutilizzo Container per C.r.t. | (c) 2026 Vittorio Zingoni - All rights reserved
 // @match        *://*/*
 // @grant        none
@@ -1996,6 +1996,18 @@ function tcpApriSuggeriti(){
     s.src='${TCP_BASE}tcp_suggeriti.js?v=${TCP_AVVIO}';
     s.onload=function(){window._sugInCorso=false;if(window.tcpSuggeriti)window.tcpSuggeriti.aggiorna();};
     s.onerror=function(){window._sugInCorso=false;var c=document.getElementById('suggeriti-content');if(c)c.textContent='Impossibile caricare tcp_suggeriti.js: controlla che sia stato caricato accanto allo script.';};
+    document.head.appendChild(s);
+}
+
+// ── KM RESDATA (file separato tcp_resdata.js, caricato al primo clic sul tasto 📏 dei riutilizzi) ──
+function tcpApriResdata(i){
+    if(window.tcpResdata){window.tcpResdata.apri(i);return;}
+    if(window._rdInCorso)return;
+    window._rdInCorso=true;
+    var s=document.createElement('script');
+    s.src='${TCP_BASE}tcp_resdata.js?v=${TCP_AVVIO}';
+    s.onload=function(){window._rdInCorso=false;if(window.tcpResdata)window.tcpResdata.apri(i);};
+    s.onerror=function(){window._rdInCorso=false;alert('Impossibile caricare tcp_resdata.js: controlla che sia stato caricato accanto allo script.');};
     document.head.appendChild(s);
 }
 
@@ -4454,6 +4466,7 @@ function tcpKmBadge(p,i){
         if(fromArchivio) html+='<span style="font-size:9px;color:#8b1a1a;margin-right:3px;">(arch.)</span>';
     }
     html+='<button onclick="tcpOpenKm('+i+')" style="background:#5b7fa6;color:white;border:none;border-radius:3px;padding:2px 6px;cursor:pointer;font-size:10px;margin-right:3px;" title="Km e costi">🚚</button>';
+    html+='<button onclick="tcpApriResdata('+i+')" style="background:#1a65b8;color:white;border:none;border-radius:3px;padding:2px 6px;cursor:pointer;font-size:10px;margin-right:3px;" title="Km ufficiali del giro completo da ResData">📏</button>';
     var _tw=tcpIsWeekend(p);
     var _th=p.tappa?'#1a7a1a':(_tw?'#c4a800':'#888');
     var _tt=p.tappa?('Tappa: '+p.tappa):(_tw?'Riutilizzo weekend - imposta tappa':'Tappa intermedia');
